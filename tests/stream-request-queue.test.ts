@@ -5,17 +5,20 @@ import { test } from 'node:test';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import { serializeStreamRequests } from '../src/outbound/stream-request-queue.js';
 
+/** Keep one SDK request in flight while another sender is admitted. */
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
+/** Create a real SDK bot whose stream HTTP boundary uses a test transport. */
 function bot(appId: string, send: QQBot['messageApi']['sendC2CStreamMessage']): QQBot {
   const instance = new QQBot({ appId, appSecret: 'test-secret', logger: { debug() {}, info() {}, warn() {}, error() {} } });
   instance.messageApi.sendC2CStreamMessage = send;
   serializeStreamRequests(instance);
   return instance;
 }
+/** Open an actual SDK stream session for a synthetic private-chat target. */
 function stream(instance: QQBot, targetId: string) {
   return instance.openStream({ target: { scope: 'c2c', targetId, msgId: 'test-message' } });
 }

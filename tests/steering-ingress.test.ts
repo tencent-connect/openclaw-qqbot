@@ -7,18 +7,21 @@ import { syncBuiltinESMExports } from 'node:module';
 import { setImmediate as nextTick, setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { Middleware, MiddlewareContext, QQBot } from '@tencent-connect/qqbot-nodejs';
-import { setupMiddlewares } from '../src/gateway/middleware-setup.js';
+import { QQBotGateway } from '../src/gateway/qqbot-gateway.js';
 import { resolveRuntimeAdapters } from '../src/adapter/resolve.js';
 import { processingTimeout } from '../src/middleware/processing-timeout.js';
 import { getPersistedRefIndexStore } from '../src/features/ref-index-store.js';
 import type { ResolvedQQBotAccount } from '../src/types.js';
+import type { PluginLogger } from '../src/utils/plugin-logger.js';
 
 const log = { info() {}, debug() {}, warn() {}, error() {} };
+/** Hold a synthetic Agent turn open until the test releases it. */
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
+/** Create an abortable SDK request without a live QQ connection. */
 function context(bot: QQBot, id: string, content: string, senderId = 'trusted'): MiddlewareContext {
   const controller = new AbortController();
   let stopped = false;
@@ -35,13 +38,14 @@ function context(bot: QQBot, id: string, content: string, senderId = 'trusted'):
     abort(reason) { controller.abort(reason); this.stop(reason); },
   };
 }
+/** Run registered SDK middleware, including its production message listener. */
 async function run(chain: Middleware[], ctx: MiddlewareContext, index = 0): Promise<void> {
   if (!ctx.stopped && chain[index]) {
     await chain[index](ctx, () => run(chain, ctx, index + 1));
   }
 }
 
-test('full inbound chain admits new input while the first Agent turn is active', async t => {
+test('gateway message handler reaches OpenClaw dispatch while the first turn is active', async t => {
   const temporaryHome = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-steering-'));
   t.mock.method(os, 'homedir', () => temporaryHome);
   syncBuiltinESMExports();
@@ -50,31 +54,89 @@ test('full inbound chain admits new input while the first Agent turn is active',
     t.mock.method(getPersistedRefIndexStore('steering-test'), 'set', () => {});
     for (const content of ['ordinary guidance', '/steer summarize now', '/stop']) {
       await t.test(content, async () => {
-        const chain: Middleware[] = [];
-        const bot = {
-          appId: 'test-app', accountId: 'steering-test',
-          use(middleware: Middleware) { chain.push(middleware); },
-          async sendTyping() {},
-          async sendText() { throw new Error('Unexpected send'); },
-        } as unknown as QQBot;
-        setupMiddlewares(bot, {
+        const account = {
           accountId: 'steering-test', appId: 'test-app', clientSecret: 'test-secret',
+          secretSource: 'config',
           enabled: true, markdownSupport: true, userAgentSuffix: '', processingTimeoutMs: 0,
-          config: { dmPolicy: 'allowlist', allowFrom: ['trusted'], streaming: { mode: 'partial' } },
-        } as ResolvedQQBotAccount, { getRuntime: () => ({ config: { current: () => ({}) } }) });
+          config: { dmPolicy: 'allowlist', allowFrom: ['trusted'], streaming: { mode: 'off' } },
+        } as ResolvedQQBotAccount;
         const entered = deferred();
         const release = deferred();
         const trace: string[] = [];
-        chain.push(async ctx => {
-          trace.push(ctx.message.messageId);
-          if (ctx.message.messageId === 'A') { entered.resolve(); await release.promise; }
+        const inboundTrace: string[] = [];
+        const errors: string[] = [];
+        let firstActive = false;
+        const logger: PluginLogger = {
+          ...log,
+          error(message) { errors.push(message); },
+          child() { return logger; },
+        };
+        const runtime = {
+          config: { current: () => ({ messages: { queue: { mode: 'steer' } } }) },
+          channel: {
+            routing: {
+              resolveAgentRoute: () => ({ accountId: account.accountId, sessionKey: 'shared-session' }),
+            },
+            inbound: {
+              /** Supply the core context while exercising the real QQ payload builder. */
+              buildContext(params: any) {
+                return { SessionKey: params.route.routeSessionKey, MessageSid: params.messageId };
+              },
+              /** Observe actual dispatchToOpenClaw admission and invoke its dispatch closure. */
+              async run(params: any) {
+                const input = await params.adapter.ingest(params.raw);
+                inboundTrace.push(input.id);
+                const turn = await params.adapter.resolveTurn(input);
+                assert.equal(turn.routeSessionKey, 'shared-session');
+                return turn.runDispatch();
+              },
+            },
+            reply: {
+              /** Model the buffered wrapper's public callback contract. */
+              async dispatchReplyWithBufferedBlockDispatcher(params: any) {
+                assert.equal(typeof params.dispatchReplyFromConfig, 'function');
+                return params.dispatchReplyFromConfig(params);
+              },
+              /** Spy at the core reply boundary and keep A active until B arrives. */
+              async dispatchReplyFromConfig(params: any) {
+                const id = params.replyOptions.runId;
+                assert.equal(params.ctx.MessageSid, id);
+                assert.equal(params.ctx.SessionKey, 'shared-session');
+                trace.push(id);
+                if (id === 'A') {
+                  firstActive = true;
+                  entered.resolve();
+                  try { await release.promise; } finally { firstActive = false; }
+                } else {
+                  assert.equal(firstActive, true, 'B must reach core dispatch before A ends');
+                }
+              },
+            },
+          },
+        };
+        const gateway = new QQBotGateway(account, runtime as any, logger);
+        const bot = gateway.bot;
+        const listeners: Array<(ctx: MiddlewareContext, msg: MiddlewareContext['message']) => Promise<void>> = [];
+        t.mock.method(bot, 'on', (event: string, listener: any) => {
+          if (event === 'message') listeners.push(listener);
+          return bot;
         });
+        t.mock.method(bot, 'start', async () => {});
+        t.mock.method(bot, 'sendTyping', async () => {});
+        t.mock.method(bot, 'sendText', async () => { throw new Error('Unexpected send'); });
+        await gateway.start();
+        assert.equal(listeners.length, 1, 'use the message listener registered by gateway.start');
+        const chain: Middleware[] = [...bot.getMiddlewares(), ctx => listeners[0](ctx, ctx.message)];
         const first = run(chain, context(bot, 'A', 'long task'));
-        await entered.promise;
+        await Promise.race([entered.promise, first.then(() => {
+          throw new Error(`A returned before core dispatch: ${errors.join('; ')}`);
+        })]);
         const second = run(chain, context(bot, 'B', content));
         await nextTick();
         try {
           assert.deepEqual(trace, ['A', 'B']);
+          assert.deepEqual(inboundTrace, ['A', 'B']);
+          assert.equal(firstActive, true);
         } finally {
           release.resolve();
           await Promise.all([first, second]);
@@ -84,6 +146,8 @@ test('full inbound chain admits new input while the first Agent turn is active',
         assert.equal(denied.stopReason, 'access:not_allowlisted');
         await run(chain, context(bot, 'B', content));
         assert.deepEqual(trace, ['A', 'B'], 'authentication and deduplication remain active');
+        assert.deepEqual(inboundTrace, ['A', 'B'], 'rejected input must not reach inbound.run');
+        assert.deepEqual(errors, [], 'the production handler must not swallow dispatch errors');
       });
     }
   } finally {
