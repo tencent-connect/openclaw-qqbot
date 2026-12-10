@@ -37,6 +37,12 @@ import { loadCredentialBackup } from './features/credential-backup.js';
 import { isApprovalPayload, approvalStubs } from './features/approval-utils.js';
 import { qqbotOnboardingAdapter } from './features/onboarding.js';
 import { stripMentionText } from './utils/mention.js';
+import {
+  authorizeApprovalAction,
+  resolveApprovalAvailability,
+  type ApprovalActionParams,
+  type ApprovalAvailabilityParams,
+} from './auth/approval-auth.js';
 
 /** QQ Bot 单条消息文本长度上限 */
 export const TEXT_CHUNK_LIMIT = 5000;
@@ -278,9 +284,9 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
   // ── 登录认证 ──
   auth: {
     login: qqbotLogin as any,
-    // 审批权限（从 approvalStubs 迁移）
-    authorizeActorAction: () => ({ authorized: true } as const),
-    getActionAvailabilityState: () => ({ kind: 'enabled' as const } as const),
+    // 审批权限：仅 allowFrom 显式名单内的用户可批；无显式名单时审批不可用
+    authorizeActorAction: (params: ApprovalActionParams) => authorizeApprovalAction(params),
+    getActionAvailabilityState: (params: ApprovalAvailabilityParams) => resolveApprovalAvailability(params),
   },
 
   // ── 状态 ──

@@ -93,9 +93,20 @@ export async function finalizeQQBotSetup(params: {
 export function applyAccountDefaults(cfg: OpenClawConfig, accountId: string, userOpenid?: string): OpenClawConfig {
   const next = { ...cfg, channels: { ...cfg.channels } };
   const qqbot = { ...(next.channels?.qqbot as Record<string, unknown> ?? {}) } as Record<string, unknown>;
+  const existing = (accountId === DEFAULT_ACCOUNT_ID
+    ? qqbot
+    : (qqbot.accounts as Record<string, Record<string, unknown> | undefined> | undefined)?.[accountId]) ?? {};
 
-  const defaults: Record<string, unknown> = { streaming: { mode: 'partial' }, dmPolicy: 'allowlist', mediaMaxMb: 200 };
-  if (userOpenid) defaults.allowFrom = [userOpenid];
+  // 访问策略（allowFrom / dmPolicy）已由 applyQQBotAccountConfig 写好，这里只在拿到扫码用户时收窄。
+  // 用户显式设置的 disabled / pairing 属于更严格的策略，绑定流程不改写。
+  const defaults: Record<string, unknown> = { streaming: { mode: 'partial' }, mediaMaxMb: 200 };
+  if (userOpenid) {
+    const existingDmPolicy = typeof existing.dmPolicy === 'string' ? existing.dmPolicy : undefined;
+    defaults.dmPolicy = existingDmPolicy === 'disabled' || existingDmPolicy === 'pairing'
+      ? existingDmPolicy
+      : 'allowlist';
+    defaults.allowFrom = [userOpenid];
+  }
 
   if (accountId === DEFAULT_ACCOUNT_ID) {
     Object.assign(qqbot, defaults);

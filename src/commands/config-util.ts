@@ -2,22 +2,24 @@ import type { ResolvedQQBotAccount } from '../types.js';
 import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { PluginRuntime } from 'openclaw/plugin-sdk';
 import { getAdapters } from '../adapter/resolve.js';
+import { isAdminAuthorized } from '../auth/admin-allowlist.js';
 
 /**
  * 命令授权检查（用于 SlashCommand.authorized 回调）。
  *
- * 规则：
- * - mode=open → 允许
- * - allowFrom 为空或含 "*" → 允许
- * - senderId 在 allowFrom 中 → 允许
- * - 否则 → 返回错误消息
+ * 规则：发送者必须在 allowFrom 的显式名单中。
+ * - dmPolicy / groupPolicy、通配 "*"、空名单、审批锁定 sentinel 都不构成授权
+ * - open 只表示"任何人可以聊天"，不表示"任何人可以执行管理命令"
  */
 export function checkCommandAuth(ctx: SlashCommandHandlerContext): boolean | string {
   const p = (ctx.state as any).policy;
-  const mode = p?.c2cMode ?? 'allowlist';
-  const allowFrom: string[] = p?.allowFrom ?? [];
-  if (mode === 'open' || !allowFrom.length || allowFrom.includes('*')) return true;
-  return allowFrom.includes(ctx.message.senderId) || '⚠️ 无权限执行此命令';
+  if (isAdminAuthorized(p?.allowFrom, ctx.message.senderId)) return true;
+  return [
+    '⚠️ 无权限执行此命令',
+    '',
+    '该命令仅限 allowFrom 白名单中的用户使用。',
+    '发送 /bot-me 可查看自己的 QQ OpenID，由所有者将其加入 channels.qqbot 的 allowFrom。',
+  ].join('\n');
 }
 
 interface PersistResult {
