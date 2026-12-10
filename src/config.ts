@@ -1,5 +1,6 @@
 import type { ResolvedQQBotAccount, QQBotAccountConfig, ToolPolicy, GroupConfig } from "./types.js";
 import type { OpenClawConfig, GroupPolicy } from "openclaw/plugin-sdk";
+import { APPROVALS_DISABLED_SENTINEL } from "./auth/admin-allowlist.js";
 
 // ============ Agent-aware mentionPatterns 解析 ============
 
@@ -325,6 +326,24 @@ function normalizeAccountConfig(raw: QQBotAccountConfig): QQBotAccountConfig {
 }
 
 /**
+ * 新账户的默认访问策略。
+ *
+ * 未配置 allowFrom 时写入"审批已锁定"的 sentinel，而不是通配 "*"：
+ * 通配只应放开聊天，不应放开管理命令与审批，且宿主 schema 禁止该值。
+ * 原本未指定或为 allowlist 的私聊策略同步改为 open，保持"任何人可聊天"。
+ */
+function resolveInitialAccountPolicy(
+  existing: Partial<QQBotAccountConfig>,
+): Pick<QQBotAccountConfig, "allowFrom" | "dmPolicy"> {
+  if (existing.allowFrom !== undefined) return { allowFrom: existing.allowFrom };
+  const locked = { allowFrom: [APPROVALS_DISABLED_SENTINEL] };
+  if (existing.dmPolicy === undefined || existing.dmPolicy === "allowlist") {
+    return { ...locked, dmPolicy: "open" };
+  }
+  return locked;
+}
+
+/**
  * 应用账户配置
  */
 export function applyQQBotAccountConfig(
@@ -335,16 +354,16 @@ export function applyQQBotAccountConfig(
   const next = { ...cfg };
 
   if (accountId === DEFAULT_ACCOUNT_ID) {
-    // 如果没有设置过 allowFrom，默认设置为 ["*"]
     const existingConfig = (next.channels?.qqbot as QQBotChannelConfig) || {};
-    const allowFrom = existingConfig.allowFrom ?? ["*"];
-    
+    const { allowFrom, dmPolicy } = resolveInitialAccountPolicy(existingConfig);
+
     next.channels = {
       ...next.channels,
       qqbot: {
         ...(next.channels?.qqbot as Record<string, unknown> || {}),
         enabled: true,
         allowFrom,
+        ...(dmPolicy ? { dmPolicy } : {}),
         ...(input.appId ? { appId: input.appId } : {}),
         ...(input.clientSecret
           ? { clientSecret: input.clientSecret }
@@ -355,10 +374,9 @@ export function applyQQBotAccountConfig(
       },
     };
   } else {
-    // 如果没有设置过 allowFrom，默认设置为 ["*"]
     const existingAccountConfig = (next.channels?.qqbot as QQBotChannelConfig)?.accounts?.[accountId] || {};
-    const allowFrom = existingAccountConfig.allowFrom ?? ["*"];
-    
+    const { allowFrom, dmPolicy } = resolveInitialAccountPolicy(existingAccountConfig);
+
     next.channels = {
       ...next.channels,
       qqbot: {
@@ -370,6 +388,7 @@ export function applyQQBotAccountConfig(
             ...((next.channels?.qqbot as QQBotChannelConfig)?.accounts?.[accountId] || {}),
             enabled: true,
             allowFrom,
+            ...(dmPolicy ? { dmPolicy } : {}),
             ...(input.appId ? { appId: input.appId } : {}),
             ...(input.clientSecret
               ? { clientSecret: input.clientSecret }

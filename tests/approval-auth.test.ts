@@ -1,19 +1,20 @@
 /**
  * 审批授权逻辑单元测试
  *
- * 测试 isApprovalAuthorized 和 resolveOperatorId 核心逻辑
- * （内联实现以保持模块私有性，确保测试覆盖与实现一致）
+ * 测试审批按钮的授权判定和 resolveOperatorId 身份解析。
+ * 授权判定直接引用 src/auth/admin-allowlist.ts 的真实实现。
  *
- * 运行方式:  npx tsx tests/approval-auth.test.ts
+ * 运行方式:  node_modules/.bin/jiti tests/approval-auth.test.ts
  */
 
 import assert from "node:assert";
+import { APPROVALS_DISABLED_SENTINEL, isAdminAuthorized } from "../src/auth/admin-allowlist.js";
 
 let passed = 0;
 let failed = 0;
 const failedTests: string[] = [];
 
-// ── 授权逻辑（与 src/gateway/event-handlers.ts 保持一致）──
+// ── 授权逻辑（与 src/gateway/event-handlers.ts 的 isApprovalAuthorized 一致）──
 
 interface MockAccount {
   accountId: string;
@@ -23,10 +24,7 @@ interface MockAccount {
 }
 
 function isApprovalAuthorized(account: MockAccount, operatorId?: string): boolean {
-  if (!operatorId) return false;
-  const allowFrom = account.config?.allowFrom ?? [];
-  if (!allowFrom.length || allowFrom.includes('*')) return true;
-  return allowFrom.includes(operatorId);
+  return isAdminAuthorized(account.config?.allowFrom, operatorId);
 }
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
@@ -61,26 +59,34 @@ function group(title: string) {
 // ======================================================================
 //  Part 1: isApprovalAuthorized
 // ======================================================================
-group("1. isApprovalAuthorized — allowFrom 为空（开放模式）");
+group("1. isApprovalAuthorized — allowFrom 为空");
 
-test("allowFrom 为空 → 任意用户可审批", () => {
+test("allowFrom 为空 → 拒绝审批", () => {
   const account: MockAccount = { accountId: "default" };
-  assert.strictEqual(isApprovalAuthorized(account, "user123"), true);
+  assert.strictEqual(isApprovalAuthorized(account, "user123"), false);
 });
 
-test("allowFrom 为空 → 不同用户也可审批", () => {
+test("allowFrom 为空 → 任何用户都不能审批", () => {
   const account: MockAccount = { accountId: "default" };
-  assert.strictEqual(isApprovalAuthorized(account, "anyone"), true);
+  assert.strictEqual(isApprovalAuthorized(account, "anyone"), false);
 });
 
-group("2. isApprovalAuthorized — allowFrom 含 *");
+group("2. isApprovalAuthorized — allowFrom 含 * / 审批锁定 sentinel");
 
-test("allowFrom: ['*'] → 任意用户可审批", () => {
+test("allowFrom: ['*'] → 通配只放开聊天，不能审批", () => {
   const account: MockAccount = {
     accountId: "default",
     config: { allowFrom: ["*"] },
   };
-  assert.strictEqual(isApprovalAuthorized(account, "user123"), true);
+  assert.strictEqual(isApprovalAuthorized(account, "user123"), false);
+});
+
+test("allowFrom 仅审批锁定 sentinel → 拒绝审批", () => {
+  const account: MockAccount = {
+    accountId: "default",
+    config: { allowFrom: [APPROVALS_DISABLED_SENTINEL] },
+  };
+  assert.strictEqual(isApprovalAuthorized(account, "user123"), false);
 });
 
 group("3. isApprovalAuthorized — allowFrom 白名单模式");
@@ -125,9 +131,9 @@ test("operatorId 为空字符串 → 拒绝", () => {
 
 group("5. isApprovalAuthorized — 无 config");
 
-test("无 config → 按开放模式处理", () => {
+test("无 config → 按无名单处理，拒绝审批", () => {
   const account: MockAccount = { accountId: "default" };
-  assert.strictEqual(isApprovalAuthorized(account, "anyone"), true);
+  assert.strictEqual(isApprovalAuthorized(account, "anyone"), false);
 });
 
 // ======================================================================

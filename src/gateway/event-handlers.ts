@@ -16,6 +16,7 @@ import { getApprovalHandler } from '../features/approval-handler.js';
 import { recordKnownUser } from '../features/proactive.js';
 import { cacheMsgId } from '../features/msgid-cache.js';
 import { getAdapters } from '../adapter/resolve.js';
+import { isAdminAuthorized } from '../auth/admin-allowlist.js';
 import { resolveGroupConfigFromAccount, resolveGroupPolicy, resolveMentionPatterns } from '../config.js';
 import { getPackageVersion } from '../utils/pkg-version.js';
 import { getOpenClawVersion } from '../bot-instance.js';
@@ -196,13 +197,11 @@ function resolveOperatorId(event: InteractionEvent): string | undefined {
 
 /**
  * 校验操作者是否有权限执行审批操作。
- * 规则：allowFrom 为空或含 "*" → 开放；否则操作者必须在 allowFrom 中。
+ * 规则：操作者必须在 allowFrom 的显式名单中；空名单、通配 "*"、
+ * 审批锁定 sentinel 都不构成授权（与斜杠命令鉴权同一口径）。
  */
 function isApprovalAuthorized(account: ResolvedQQBotAccount, operatorId?: string): boolean {
-  if (!operatorId) return false;
-  const allowFrom = account.config?.allowFrom ?? [];
-  if (!allowFrom.length || allowFrom.includes('*')) return true;
-  return allowFrom.includes(operatorId);
+  return isAdminAuthorized(account.config?.allowFrom, operatorId);
 }
 
 function buildClawCfg(

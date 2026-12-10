@@ -9,6 +9,7 @@ import type { ResolvedQQBotAccount } from '../types.js';
 import type { AssembledBody } from './body-assembler.js';
 import type { OpenClawInboundMessage } from './envelope-builder.js';
 import type { RuntimeAdapters } from '../adapter/resolve.js';
+import { isAdminAuthorized } from '../auth/admin-allowlist.js';
 
 export interface CtxPayloadParams {
   assembled: AssembledBody;
@@ -23,6 +24,10 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
   const { assembled, envelope, route, msg, ctx, adapters } = params;
 
   const isSlashCommand = /^\//.test(assembled.rawBody ?? '');
+  // 命令授权声明必须是真实判定：仅 allowFrom 显式名单内的发送者才算已授权。
+  // 到达这里的都是未被插件斜杠命令注册表匹配的命令，由宿主按该声明决定是否执行。
+  const commandAuthorized = isSlashCommand
+    && isAdminAuthorized((ctx.state as any)?.policy?.allowFrom, envelope.senderId);
   const convKind = envelope.chatScope === 'group' ? 'group' : 'direct';
   const peerId = convKind === 'group'
     ? (envelope.groupId ?? envelope.senderId)
@@ -68,10 +73,10 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
       originatingTo: envelope.targetId,
     },
     access: {
-      commands: { authorized: isSlashCommand },
+      commands: { authorized: commandAuthorized },
     },
     command: isSlashCommand
-      ? { kind: 'text-slash' as const, body: assembled.rawBody!, authorized: true }
+      ? { kind: 'text-slash' as const, body: assembled.rawBody!, authorized: commandAuthorized }
       : undefined,
     media: voicePaths.length > 0
       ? voicePaths.map((p: string, i: number) => ({
