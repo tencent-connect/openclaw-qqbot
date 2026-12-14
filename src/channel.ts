@@ -32,7 +32,7 @@ import { qqbotSetupWizard } from './setup/surface.js';
 import { qqbotLogin, startQrLogin, waitQrLogin } from './setup/login.js';
 import { normalizeTarget, isQQBotTarget } from './outbound/target.js';
 import { sanitizeQQBotText } from './outbound/sanitize.js';
-import { startAccountWithCredentialRecovery, logoutAndClearCredentials, stopAccountGracefully } from './gateway/lifecycle.js';
+import { runAccountGateway, logoutAndClearCredentials, stopAccountGracefully } from './gateway/lifecycle.js';
 import { loadCredentialBackup } from './features/credential-backup.js';
 import { isApprovalPayload, approvalStubs } from './features/approval-utils.js';
 import { qqbotOnboardingAdapter } from './features/onboarding.js';
@@ -266,7 +266,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
 
   // ── 网关 ──
   gateway: {
-    startAccount: (ctx) => startAccountWithCredentialRecovery(ctx),
+    startAccount: (ctx) => runAccountGateway(ctx),
     stopAccount: async (ctx: { accountId: string; log?: any }) => {
       await stopAccountGracefully({
         accountId: ctx.accountId,

@@ -9,6 +9,7 @@ const f = vi.hoisted(() => ({
   gateways: new Map(),
   handlers: new Map(),
   stop: vi.fn(),
+  approvalStart: vi.fn(),
   approvalStop: vi.fn(),
 }));
 vi.mock('../src/gateway/qqbot-gateway.js', () => ({
@@ -37,34 +38,59 @@ vi.mock('../src/outbound/outbound-service.js', () => ({
 vi.mock('../src/features/credential-backup.js', () => ({ saveCredentialBackup: vi.fn() }));
 vi.mock('../src/features/update-checker.js', () => ({ triggerUpdateCheck: vi.fn() }));
 vi.mock('../src/features/approval-handler.js', () => ({
-  QQBotApprovalHandler: class { start = vi.fn(); stop = f.approvalStop; },
+  QQBotApprovalHandler: class { start = f.approvalStart; stop = f.approvalStop; },
   registerApprovalHandler: (id: string, handler: unknown) => f.handlers.set(id, handler),
   getApprovalHandler: (id: string) => f.handlers.get(id),
   unregisterApprovalHandler: (id: string) => f.handlers.delete(id),
 }));
-import { startAccountWithCredentialRecovery, stopAccountGracefully } from '../src/gateway/lifecycle.js';
+import { FEATURES_DRAIN_TIMEOUT_MS, runAccountGateway, stopAccountGracefully } from '../src/gateway/lifecycle.js';
 
 function fixture() {
   let status: Record<string, unknown> = { running: true, connected: false, lastError: 'old failure' };
   const ctx: StartAccountContext = {
-    account: { accountId: 'default', appId: 'synthetic', clientSecret: 'synthetic', enabled: true, secretSource: 'config', markdownSupport: true, config: {} },
+    account: { accountId: 'default', appId: 'synthetic', clientSecret: 'synthetic', enabled: true, secretSource: 'config', markdownSupport: true, userAgentSuffix: '', processingTimeoutMs: 0, config: {} },
     cfg: {},
     abortSignal: new AbortController().signal,
     getStatus: () => status,
     setStatus: (next) => { status = { ...status, ...next }; },
   };
-  const run = startAccountWithCredentialRecovery(ctx);
-  return { run, getStatus: ctx.getStatus };
+  const run = runAccountGateway(ctx);
+  // runAccountGateway yields once before starting the gateway; give it time to install the callbacks.
+  const started = (async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); })();
+  return { run, getStatus: ctx.getStatus, started };
 }
 beforeEach(() => { vi.clearAllMocks(); f.gateways.clear(); f.handlers.clear(); });
-afterEach(() => { f.finish?.(); });
+afterEach(() => { f.finish?.(); vi.useRealTimers(); });
 
 describe('account transport lifecycle', () => {
+  it('stops waiting for a stuck feature initialization after a timeout and still releases the account', async () => {
+    vi.useFakeTimers();
+    f.approvalStart.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const { run, getStatus, started } = fixture();
+    await started;
+    f.callbacks!.onReady!();
+    // Let initFeatures register the handler and reach the stuck start().
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.handlers.size).toBe(1);
+    let settled = false;
+    void run.then(() => { settled = true; });
+    f.finish!();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(FEATURES_DRAIN_TIMEOUT_MS);
+    await run;
+    expect(getStatus()).toMatchObject({ running: false, connected: false });
+    expect(f.gateways.size).toBe(0);
+    expect(f.handlers.size).toBe(0);
+    expect(f.approvalStop).toHaveBeenCalledTimes(1);
+  });
+
   it('reports disconnect immediately and clears the error when the transport resumes', async () => {
-    const { run, getStatus } = fixture();
+    const { run, getStatus, started } = fixture();
+    await started;
     f.callbacks!.onReady!();
     expect(getStatus()).toMatchObject({ connected: true });
-    f.callbacks!.onDisconnected!({ code: 1006, reason: '' });
+    f.callbacks!.onDisconnected!({ code: 1006, reason: '', willReconnect: true });
     expect(getStatus()).toMatchObject({ connected: false, lastDisconnect: { error: 'WebSocket closed: 1006', at: expect.any(Number) } });
     f.callbacks!.onError!(new Error('gateway discovery failed'));
     expect(getStatus()).toMatchObject({ connected: false, lastError: 'gateway discovery failed' });
@@ -75,11 +101,14 @@ describe('account transport lifecycle', () => {
     f.finish!(); await run;
   });
 
-  it('propagates exhausted recovery and removes the failed account resources', async () => {
-    const { run, getStatus } = fixture();
+  it('propagates a fatal gateway failure and removes the failed account resources', async () => {
+    const { run, getStatus, started } = fixture();
+    await started;
     f.callbacks!.onReady!();
     await Promise.resolve();
-    const failure = new Error('Max reconnect attempts reached');
+    f.callbacks!.onDisconnected!({ code: 4915, reason: 'banned', willReconnect: false });
+    expect(getStatus()).toMatchObject({ connected: false, lastDisconnect: { error: 'WebSocket closed: 4915 banned (reconnecting stopped)' } });
+    const failure = new Error('Gateway closed (4915): banned');
     const rejected = expect(run).rejects.toBe(failure);
     f.fail!(failure);
     await rejected;
@@ -91,7 +120,8 @@ describe('account transport lifecycle', () => {
   });
 
   it('marks normal termination offline and does not overwrite a replacement account', async () => {
-    const { run, getStatus } = fixture();
+    const { run, getStatus, started } = fixture();
+    await started;
     f.callbacks!.onReady!();
     f.finish!(); await run;
     expect(getStatus()).toMatchObject({ running: false, connected: false });
@@ -103,7 +133,8 @@ describe('account transport lifecycle', () => {
   });
 
   it('releases the registered instance before awaiting stop', async () => {
-    const { run } = fixture();
+    const { run, started } = fixture();
+    await started;
     let finishStop!: () => void;
     f.stop.mockImplementationOnce(() => new Promise<void>(resolve => { finishStop = resolve; }));
     const stopping = stopAccountGracefully({ accountId: 'default' });

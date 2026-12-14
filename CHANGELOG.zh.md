@@ -20,11 +20,14 @@
 - **破坏性变更：`allowlist` + 空名单拒绝所有人**（私聊和群），`pairing` + 空 `allowFrom` 进入配对流程。私聊不回消息时，把 OpenID 加入 `allowFrom`，或把 `dmPolicy` 设为 `"open"` / `"pairing"`。
 - 手动输入凭证时写入 `dmPolicy: "open"` + `openclaw:approval-disabled`，不再写 `allowFrom: ["*"]`；把自己的 OpenID 加入 `allowFrom` 后即可使用管理指令。
 - 名单匹配忽略大小写并剥离 `qqbot:` 前缀。
+- **`@tencent-connect/qqbot-nodejs` 升级到 1.1.0**，需要 Node.js 20 及以上版本。
 
 ### 修复
 
 - 审批按钮传出的 ID 被截断、决定取错。
 - 审批按钮和群消息模式开关在群聊里可以正常工作。
+- WebSocket 断开后账户仍显示为已连接；现在会如实上报断线并自动恢复。
+- 以错误退出的账户现在会释放网关和审批处理器。
 
 ---
 

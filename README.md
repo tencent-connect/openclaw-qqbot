@@ -38,8 +38,6 @@ Scan to join the QQ group chat
 |---------|-------------|
 | 🔒 **Multi-Scene** | C2C private chat, group chat (@mention / autonomous dual mode) |
 | 👥 **Group Fine-Tuning** | Per-group @trigger rules, tool policies, custom prompts, message filtering |
-WebSocket disconnections are reflected in channel status while the SDK reconnects. If recovery is exhausted, the account exits with an error so OpenClaw can restart it. READY or RESUMED clears the previous error.
-
 | 🌐 **Dual Transport** | WebSocket (default) or Webhook (HTTP callback) — switch via config |
 | 🖼️ **Rich Media** | Send & receive images, voice, video, and files |
 | 🎙️ **Voice (STT/TTS)** | Speech-to-text transcription & text-to-speech replies |
@@ -52,6 +50,8 @@ WebSocket disconnections are reflected in channel status while the SDK reconnect
 | 💬 **Quoted Context** | Parses the original message a user is replying to and injects it into AI context, so the model always knows exactly which message is being referenced |
 | 📦 **Large File Support** | Auto chunked upload for large files (parallel upload with retry), up to 100 MB |
 | 🔐 **Command Execution Approval** | AI requests approval via Inline Keyboard buttons before executing commands — tap to allow or deny |
+
+When the WebSocket drops, the channel status changes to disconnected while the SDK reconnects automatically, and returns to connected once READY or RESUMED is received. If the channel stays disconnected, OpenClaw's health monitor restarts the account. Only failures the SDK cannot recover from (for example a banned or sandbox-only bot) make the account exit with an error.
 
 ---
 
