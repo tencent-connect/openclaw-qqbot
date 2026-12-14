@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Approval buttons and the group config toggle now work in group chats.
 - An account kept showing as connected after the WebSocket dropped; it now reports the disconnect and recovers on its own.
 - An account that exits with an error now releases its gateway and approval handler.
+- Streaming replies (private chat) no longer drop the end of an answer: the draft is only a preview, and the final text from the host is reconciled at the end of the turn. What the draft already shows is not resent, a missing ending is sent, and text the draft does not match is sent in full.
 
 ---
 

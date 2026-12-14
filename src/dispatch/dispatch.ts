@@ -2,7 +2,7 @@
  * 消息转发 — 入站消息 → OpenClaw AI
  *
  * 出站两条车道，同时只跑一条：
- *   native-stream  C2C 且开启 QQ 原生流式 → StreamingController 拥有文本
+ *   native-stream  C2C 且开启 QQ 原生流式 → 草稿只做预览，正文以 deliver 的文本为准，收尾时对账补发
  *   static-blocks  其余情况 → 只有 deliver(kind=block|final) 发送文本
  */
 import type { MiddlewareContext, QQBotInboundMessage } from '@tencent-connect/qqbot-nodejs';

@@ -1,9 +1,9 @@
 /**
  * 出站投递车道：static-blocks 与 native-stream 同时只跑一条。
  *
- * kind=block 文本在流未占用时立即发；流已占用则跳过。
+ * kind=block 文本：草稿已经展示的内容不重复发，否则立即发。
  * kind=tool 只转发新媒体。
- * kind=final 与已发 block 去重；流占用时收尾后跳过静态文本。
+ * kind=final 先与草稿对账：正文已完整展示则不再发；缺结尾补结尾；对不上则完整发送。
  */
 import type { PluginLogger } from '../utils/plugin-logger.js';
 import { formatLogTextPreview } from '../utils/log-text-preview.js';
@@ -12,12 +12,16 @@ import type {
   DeliverInfo,
   DeliverPayload,
 } from '../outbound/deliver-pipeline.js';
+import type { StreamSettlement } from '../outbound/streaming-controller.js';
 
+/** 草稿流对投递层暴露的能力（由 StreamingController 实现）。 */
 export type StreamTextOwner = {
-  hasStarted: boolean;
-  shouldFallbackToStatic: boolean;
-  isTerminal: boolean;
-  finalize(): Promise<void>;
+  /** 处理宿主投递的文本块；返回 true 表示用户已经在草稿里看到这段文本。 */
+  absorbBlock: (text: string) => Promise<boolean>;
+  /** 用最终正文对账，返回仍需静态发送的内容。 */
+  settle: (finalText: string) => Promise<StreamSettlement>;
+  /** 记录一段已静态发送的文本。 */
+  noteShownText: (text: string) => void;
 };
 
 export type DispatchDeliverState = {
@@ -33,10 +37,6 @@ export type DispatchDeliverState = {
   ) => Promise<void>;
 };
 
-export function streamOwnsText(controller: StreamTextOwner | null): boolean {
-  return Boolean(controller?.hasStarted && !controller.shouldFallbackToStatic);
-}
-
 export async function deliverDispatchPayload(
   payload: DeliverPayload,
   info: DeliverInfo | undefined,
@@ -46,6 +46,7 @@ export async function deliverDispatchPayload(
   const text = payload.text?.trim() ?? '';
   const hasMedia = !!(payload.mediaUrl || payload.mediaUrls?.length);
   const sendReply = state.deliverReply;
+  const stream = state.streamingController;
   state.log?.debug(
     `deliver kind=${kind ?? 'none'} textLen=${text.length} voice=${!!payload.audioAsVoice} media=${hasMedia}${formatLogTextPreview(text)}`,
   );
@@ -62,34 +63,39 @@ export async function deliverDispatchPayload(
       return;
     }
     await forwardMediaUrls(payload, state);
-    if (streamOwnsText(state.streamingController) || !text || state.deliveredTexts.has(text)) {
-      return;
-    }
+    if (!text) return;
+    // 草稿已经在展示这段文本（或已把它补进草稿），不重复发
+    if (stream && await stream.absorbBlock(text)) return;
+    if (state.deliveredTexts.has(text)) return;
     await sendReply({ text }, info, state.ctx);
     state.deliveredTexts.add(text);
+    stream?.noteShownText(text);
     return;
   }
 
-  if (streamOwnsText(state.streamingController)) {
-    if (state.streamingController && !state.streamingController.isTerminal) {
-      await state.streamingController.finalize();
-    }
-    if (!state.streamingController?.shouldFallbackToStatic) {
+  let textToSend = text;
+  if (stream && text) {
+    const settlement = await stream.settle(text);
+    if (settlement.kind === 'none') {
+      await forwardMediaUrls(payload, state);
       return;
     }
-    state.log?.warn(`streaming fallback to static`);
+    textToSend = settlement.text;
   }
 
-  if (text && state.deliveredTexts.has(text) && !hasMedia && !payload.audioAsVoice) {
+  if (textToSend && state.deliveredTexts.has(textToSend) && !hasMedia && !payload.audioAsVoice) {
     return;
   }
 
   const filteredPayload = filterDeliveredMedia(payload, state.deliveredMediaUrls);
-  const payloadToSend = text && state.deliveredTexts.has(text)
+  const payloadToSend = textToSend && state.deliveredTexts.has(textToSend)
     ? { ...filteredPayload, text: undefined }
-    : filteredPayload;
+    : { ...filteredPayload, text: textToSend || undefined };
   await sendReply(payloadToSend, info, state.ctx);
-  if (text) state.deliveredTexts.add(text);
+  if (textToSend) {
+    state.deliveredTexts.add(textToSend);
+    stream?.noteShownText(textToSend);
+  }
   for (const u of payloadToSend.mediaUrls ?? []) state.deliveredMediaUrls.add(u);
   if (payloadToSend.mediaUrl) state.deliveredMediaUrls.add(payloadToSend.mediaUrl);
 }
