@@ -97,8 +97,14 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
         ? voiceUrls.map((u: string) => ({ contentType: 'audio/wav', url: u }))
         : undefined,
     supplemental: {
+      // quote 描述用户引用的那条消息；机器人回复的锚点仍是 reply.replyToId（当前消息）
       quote: envelope.quote
-        ? { id: envelope.messageId, body: envelope.quote.content, sender: envelope.quote.senderId }
+        ? {
+            id: envelope.quote.id,
+            body: envelope.quote.content,
+            sender: envelope.quote.senderId,
+            isQuote: true,
+          }
         : undefined,
       groupSystemPrompt: envelope.systemPrompt,
     },

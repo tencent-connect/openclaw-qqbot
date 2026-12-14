@@ -20,7 +20,13 @@ export interface OpenClawInboundMessage {
   messageId: string;
   content: string;
   history?: Array<{ role: string; content: string; senderId?: string; senderName?: string }>;
-  quote?: { content: string; senderId: string; attachments?: unknown[] };
+  quote?: {
+    /** 被引用消息的 ID：引用索引命中时为记录的消息 ID，否则为引用事件携带的引用 key */
+    id: string;
+    content: string;
+    senderId: string;
+    attachments?: unknown[];
+  };
   attachments?: unknown[];
   /** 入站图片 URL 列表（从附件中提取） */
   imageUrls?: string[];
@@ -51,6 +57,7 @@ function mapQuote(
 ): OpenClawInboundMessage['quote'] {
   if (!quote) return undefined;
   return {
+    id: quote.entry?.messageId ?? quote.refKey,
     content: quote.text,
     senderId: quote.entry?.senderId ?? '',
     attachments: quote.attachments as unknown[],
