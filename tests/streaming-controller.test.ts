@@ -1,7 +1,7 @@
 /**
  * StreamingController：草稿只能追加，最终正文以对账结果为准。
  *
- * 运行方式: npm run test:streaming
+ * 运行方式: npm test
  */
 import { describe, expect, it, vi } from 'vitest';
 import { StreamingController, shouldUseStreaming } from '../src/outbound/streaming-controller.js';

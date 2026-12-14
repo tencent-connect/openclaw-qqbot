@@ -1,7 +1,7 @@
 /**
  * 出站车道：kind=block / tool / final 与 native-stream 的文本归属与草稿对账。
  *
- * 运行方式: npm run test:deliver
+ * 运行方式: npm test
  */
 import assert from 'node:assert/strict';
 import type { DeliverContext, DeliverPayload } from '../src/outbound/deliver-pipeline.js';
@@ -15,23 +15,7 @@ import {
   type DispatchDeliverState,
   type StreamTextOwner,
 } from '../src/dispatch/dispatch-deliver.js';
-
-let passed = 0;
-let failed = 0;
-const failedTests: string[] = [];
-
-async function test(name: string, fn: () => void | Promise<void>) {
-  try {
-    await fn();
-    console.log(`  ✓ ${name}`);
-    passed++;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error(`  ✗ ${name}\n    ${msg}`);
-    failed++;
-    failedTests.push(name);
-  }
-}
+import { it as test } from 'vitest';
 
 function createLogSpy(): { log: PluginLogger; lines: string[] } {
   const lines: string[] = [];
@@ -309,9 +293,3 @@ await test('media forward failure is logged and does not throw', async () => {
   assert.ok(logLines.some((line) => line.includes('media forward failed: upload failed')));
   assert.equal(state.deliveredMediaUrls.has('https://cdn/a.png'), false);
 });
-
-console.log(`\n${passed} passed, ${failed} failed`);
-if (failed > 0) {
-  console.error(`Failed: ${failedTests.join(', ')}`);
-  process.exit(1);
-}

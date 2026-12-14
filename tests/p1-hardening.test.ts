@@ -5,33 +5,18 @@
  *   - 11a. 群配置交互回调鉴权
  *   - 审批按钮回调：操作者鉴权、按钮数据解析（approvalId 自带冒号）
  *
- * 运行方式:  node_modules/.bin/jiti tests/p1-hardening.test.ts
+ * 运行方式:  npm test
  */
 
 import assert from 'node:assert';
+import { it as run } from 'vitest';
 import { APPROVALS_DISABLED_SENTINEL, isAdminAuthorized, isPolicyAdmin } from '../src/auth/admin-allowlist.js';
 import { dynamicAccessControl } from '../src/middleware/access-control.js';
 import { createPolicyInjector } from '../src/middleware/policy-injector.js';
 import { handleApprovalButton, handleConfigUpdate, handleInteraction } from '../src/gateway/event-handlers.js';
 import { registerApprovalHandler, unregisterApprovalHandler } from '../src/features/approval-handler.js';
 import type { ResolvedQQBotAccount } from '../src/types.js';
-
-let passed = 0;
-let failed = 0;
-const failedTests: string[] = [];
-
-async function run(name: string, fn: () => void | Promise<void>): Promise<void> {
-  try {
-    await fn();
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (e: any) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     ${e.message}`);
-    failed++;
-    failedTests.push(name);
-  }
-}
+import type { PluginLogger } from '../src/utils/plugin-logger.js';
 
 function group(title: string): void {
   console.log(`\n=== ${title} ===`);
@@ -44,7 +29,13 @@ const SENTINEL = APPROVALS_DISABLED_SENTINEL;
 const APPROVAL_ID = 'exec:11111111-2222-3333-4444-555555555555';
 
 /** 不产生输出的 logger（审批 / 群配置路径会写 info / warn / error） */
-const silentLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+const silentLogger: PluginLogger = {
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+  debug: () => {},
+  child: () => silentLogger,
+};
 
 function account(allowFrom?: string[]): ResolvedQQBotAccount {
   return { accountId: 'default', appId: '1', config: { allowFrom } } as unknown as ResolvedQQBotAccount;
@@ -483,16 +474,3 @@ await run('写入失败 → 记录错误日志，不向外抛', async () => {
   const r = await configUpdate(OWNER, [OWNER], { persistFails: true });
   assert.strictEqual(r.errors, 1);
 });
-
-// ======================================================================
-//  结果汇总
-// ======================================================================
-console.log('\n' + '='.repeat(50));
-console.log(`测试结果: ${passed} 通过, ${failed} 失败, 共 ${passed + failed} 个`);
-if (failedTests.length > 0) {
-  console.log('\n失败的测试用例:');
-  for (const name of failedTests) console.log(`  - ${name}`);
-}
-console.log('='.repeat(50));
-
-process.exit(failed > 0 ? 1 : 0);

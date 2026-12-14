@@ -1,7 +1,7 @@
 /**
  * replyOptions：监控全部 agent 事件；只有 native-stream 的 onPartialReply 对 QQ 可见。
  *
- * 运行方式: npx tsx tests/reply-options.test.ts
+ * 运行方式: npm test
  */
 import assert from 'node:assert/strict';
 import {
@@ -9,23 +9,7 @@ import {
   createQqbotReplyOptions,
 } from '../src/dispatch/reply-options.js';
 import type { PluginLogger } from '../src/utils/plugin-logger.js';
-
-let passed = 0;
-let failed = 0;
-const failedTests: string[] = [];
-
-async function test(name: string, fn: () => void | Promise<void>) {
-  try {
-    await fn();
-    console.log(`  ✓ ${name}`);
-    passed++;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error(`  ✗ ${name}\n    ${msg}`);
-    failed++;
-    failedTests.push(name);
-  }
-}
+import { it as test } from 'vitest';
 
 function createLogSpy(): { log: PluginLogger; lines: string[] } {
   const lines: string[] = [];
@@ -97,7 +81,8 @@ await test('native-stream mode routes partials to the controller and reports the
   assert.deepEqual(streamed, ['流式第一轮']);
   assert.ok(lines.some((line) => line.includes('onPartialReply') && line.includes('textLen=5')));
   assert.equal(options.commentaryPayloadsEnabled, true);
-  assert.equal(options.disableBlockStreaming, false);
+  // native-stream 下草稿已展示正文，关闭宿主分块投递，正文只在收尾时投递一次
+  assert.equal(options.disableBlockStreaming, true);
   assert.equal(options.allowToolLifecycleWhenProgressHidden, true);
   assert.equal(options.suppressDefaultToolProgressMessages, true);
   assert.equal(options.forceToolResultProgress, true);
@@ -152,7 +137,3 @@ await test('monitor logs compact event fields and never dumps tool args', async 
   assert.equal(line.includes('SECRET-TOKEN'), false);
   assert.equal(line.includes('args'), false);
 });
-if (failed > 0) {
-  console.error(`Failed: ${failedTests.join(', ')}`);
-  process.exit(1);
-}

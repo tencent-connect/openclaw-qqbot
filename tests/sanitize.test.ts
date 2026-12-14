@@ -4,68 +4,37 @@
  * 覆盖：脚手架标签剥离 + thinking/reasoning 推理内容剥离 +
  *       Markdown 内联代码保留 + 边界场景
  *
- * 运行方式:  npx tsx tests/sanitize.test.ts
+ * 运行方式:  npm test
  */
 
 import { sanitizeQQBotText } from "../src/outbound/sanitize.js";
 import assert from "node:assert";
-
-let passed = 0;
-let failed = 0;
-const failedTests: string[] = [];
+import { it } from "vitest";
 
 function test(name: string, input: string, expected: string) {
-  try {
-    const result = sanitizeQQBotText(input);
-    assert.strictEqual(result, expected);
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (e: any) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     输入:   ${JSON.stringify(input)}`);
-    console.log(`     期望:   ${JSON.stringify(expected)}`);
-    console.log(`     实际:   ${JSON.stringify(sanitizeQQBotText(input))}`);
-    failed++;
-    failedTests.push(name);
-  }
+  it(name, () => {
+    assert.strictEqual(sanitizeQQBotText(input), expected);
+  });
 }
 
 function testContains(name: string, input: string, expectedSubstring: string) {
-  try {
+  it(name, () => {
     const result = sanitizeQQBotText(input);
     assert.ok(
       result.includes(expectedSubstring),
       `期望结果包含 "${expectedSubstring}"，实际为 "${result}"`,
     );
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (e: any) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     输入:   ${JSON.stringify(input)}`);
-    console.log(`     期望包含: ${JSON.stringify(expectedSubstring)}`);
-    console.log(`     实际:     ${JSON.stringify(sanitizeQQBotText(input))}`);
-    failed++;
-    failedTests.push(name);
-  }
+  });
 }
 
 function testNotContains(name: string, input: string, unexpectedSubstring: string) {
-  try {
+  it(name, () => {
     const result = sanitizeQQBotText(input);
     assert.ok(
       !result.includes(unexpectedSubstring),
       `期望结果不包含 "${unexpectedSubstring}"，实际为 "${result}"`,
     );
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (e: any) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     输入:     ${JSON.stringify(input)}`);
-    console.log(`     不期望包含: ${JSON.stringify(unexpectedSubstring)}`);
-    console.log(`     实际:       ${JSON.stringify(sanitizeQQBotText(input))}`);
-    failed++;
-    failedTests.push(name);
-  }
+  });
 }
 
 // ======================================================================
@@ -286,18 +255,3 @@ test(
   "\n`think`思考...`/think`\n回答\n",
   "回答",
 );
-
-// ======================================================================
-//  结果汇总
-// ======================================================================
-console.log("\n" + "=".repeat(50));
-console.log(`测试结果: ${passed} 通过, ${failed} 失败, 共 ${passed + failed} 个`);
-if (failedTests.length > 0) {
-  console.log(`\n失败的测试用例:`);
-  for (const name of failedTests) {
-    console.log(`  - ${name}`);
-  }
-}
-console.log("=".repeat(50));
-
-process.exit(failed > 0 ? 1 : 0);

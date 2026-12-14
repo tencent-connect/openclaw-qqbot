@@ -4,15 +4,12 @@
  * 测试审批按钮的授权判定和 resolveOperatorId 身份解析。
  * 授权判定直接引用 src/auth/admin-allowlist.ts 的真实实现。
  *
- * 运行方式:  node_modules/.bin/jiti tests/approval-auth.test.ts
+ * 运行方式:  npm test
  */
 
 import assert from "node:assert";
+import { it as test } from "vitest";
 import { APPROVALS_DISABLED_SENTINEL, isAdminAuthorized } from "../src/auth/admin-allowlist.js";
-
-let passed = 0;
-let failed = 0;
-const failedTests: string[] = [];
 
 // ── 授权逻辑（本地 mock，口径与 src/gateway/event-handlers.ts 的 isAccountAdmin 一致）──
 
@@ -38,19 +35,6 @@ function resolveOperatorId(event: Record<string, unknown>): string | undefined {
 /* eslint-enable */
 
 // ── 测试辅助 ──
-
-function test(name: string, fn: () => void) {
-  try {
-    fn();
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (e: any) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     ${e.message}`);
-    failed++;
-    failedTests.push(name);
-  }
-}
 
 function group(title: string) {
   console.log(`\n=== ${title} ===`);
@@ -233,18 +217,3 @@ test("事件无身份 → 解析为 undefined → 拒绝授权", () => {
   assert.strictEqual(operatorId, undefined);
   assert.strictEqual(isApprovalAuthorized(account, operatorId), false);
 });
-
-// ======================================================================
-//  结果汇总
-// ======================================================================
-console.log("\n" + "=".repeat(50));
-console.log(`测试结果: ${passed} 通过, ${failed} 失败, 共 ${passed + failed} 个`);
-if (failedTests.length > 0) {
-  console.log(`\n失败的测试用例:`);
-  for (const name of failedTests) {
-    console.log(`  - ${name}`);
-  }
-}
-console.log("=".repeat(50));
-
-process.exit(failed > 0 ? 1 : 0);

@@ -4,34 +4,18 @@
  * 锁定五层组装协议（webBody / agentBody / rawBody / systemPrompt）的输出格式，
  * 防止后续重构破坏协议兼容性。
  *
- * 运行方式:  npx tsx tests/body-assembler.test.ts
+ * 运行方式:  npm test
  */
 import assert from 'node:assert';
 import { assembleBody } from '../src/dispatch/body-assembler.js';
 import type { VoiceTranscript } from '../src/utils/voice-text.js';
-import type { ProcessedAttachments } from '../src/gateway/attachment-middleware.js';
+import type { ProcessedAttachments } from '../src/middleware/attachment.js';
+import { it as test } from 'vitest';
 
 // ── 测试基础设施 ──────────────────────────────────────────
 
-let passed = 0;
-let failed = 0;
-const failedTests: string[] = [];
-
 function group(title: string) {
   console.log(`\n=== ${title} ===`);
-}
-
-function test(name: string, fn: () => void) {
-  try {
-    fn();
-    console.log(`  ✓ ${name}`);
-    passed++;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error(`  ✗ ${name}\n    ${msg}`);
-    failed++;
-    failedTests.push(name);
-  }
 }
 
 // ── ctx / msg / account 最小可用 mock ─────────────────────
@@ -83,11 +67,12 @@ function makeMsg(input: MakeCtxInput = {}) {
   } as never;
 }
 
-const fakeAccount = {
+const fakeAccountFields = {
   accountId: 'acc-1',
   systemPrompt: undefined,
   config: {},
-} as never;
+};
+const fakeAccount = fakeAccountFields as never;
 
 // ── Layer 4 · buildDynamicCtx 表驱动 ─────────────────────
 
@@ -281,7 +266,7 @@ test('quote 无 text：fallback Original content unavailable', () => {
 
 group('agentBody · history 前缀 / 命令直通');
 
-test('群被@且有 history：前置 [Chat messages since...] 块', () => {
+test('群被@且有 history：前置 [Chat history begins] 块', () => {
   const ctx = makeCtx({
     sanitizedContent: '问题',
     kind: 'group',
@@ -298,11 +283,11 @@ test('群被@且有 history：前置 [Chat messages since...] 块', () => {
   const msg = makeMsg({ sanitizedContent: '问题', kind: 'group', senderId: 'u1', senderName: 'Me' });
   const { agentBody } = assembleBody(ctx, msg, fakeAccount);
   assert.ok(
-    agentBody.startsWith('[Chat messages since your last reply — CONTEXT ONLY]\n'),
+    agentBody.startsWith('[Chat history begins]\n'),
     `agentBody=\n${agentBody}`,
   );
-  assert.ok(agentBody.includes('[A (a)] msg-a\n[B (b)] msg-b'), agentBody);
-  assert.ok(agentBody.includes('[CURRENT MESSAGE — reply to this]\n[Me (u1)] 问题 (@you)'), agentBody);
+  assert.ok(agentBody.includes('[A (a)] msg-a\n[B (b)] msg-b\n\n[Chat history ends]\n[Current message]\n'), agentBody);
+  assert.ok(agentBody.endsWith('[Me (u1)] 问题 (@you)'), agentBody);
 });
 
 test('群未被@：不前置 history 块', () => {
@@ -361,9 +346,9 @@ test('webBody 当前等于 userContent（未对接 formatInboundEnvelope）', ()
 test('systemPrompt：account.systemPrompt trim 后取值；空字符串变 undefined', () => {
   const ctx = makeCtx({ sanitizedContent: 'hi' });
   const msg = makeMsg({ sanitizedContent: 'hi' });
-  const sp1 = assembleBody(ctx, msg, { ...fakeAccount, systemPrompt: '  你是助手  ' } as never).systemPrompt;
+  const sp1 = assembleBody(ctx, msg, { ...fakeAccountFields, systemPrompt: '  你是助手  ' } as never).systemPrompt;
   assert.strictEqual(sp1, '你是助手');
-  const sp2 = assembleBody(ctx, msg, { ...fakeAccount, systemPrompt: '   ' } as never).systemPrompt;
+  const sp2 = assembleBody(ctx, msg, { ...fakeAccountFields, systemPrompt: '   ' } as never).systemPrompt;
   assert.strictEqual(sp2, undefined);
 });
 
@@ -380,16 +365,8 @@ function makeProcessed(input: {
     transcripts: input.transcripts ?? [],
     voiceText: input.voiceText ?? '',
     otherInfo: input.otherInfo ?? '',
+    localMediaPaths: [],
+    localMediaTypes: [],
+    remoteMediaUrls: [],
   };
 }
-
-// ── 总结 ─────────────────────────────────────────────────
-
-console.log(`\n${'='.repeat(50)}`);
-console.log(`Passed: ${passed}, Failed: ${failed}`);
-if (failed > 0) {
-  console.error(`\nFailed tests:`);
-  for (const t of failedTests) console.error(`  - ${t}`);
-  process.exit(1);
-}
-console.log('All tests passed.');
