@@ -80,13 +80,14 @@ export interface QQBotAccountConfig {
   appId?: string;
   clientSecret?: string;
   clientSecretFile?: string;
+  /** 私聊准入策略（默认 allowlist；allowlist + 空名单拒绝所有人） */
   dmPolicy?: "open" | "pairing" | "allowlist" | "disabled";
   allowFrom?: string[];
   /** 消息接收传输方式：websocket（默认）| webhook */
   transport?: TransportMode;
   /** webhook 传输配置（transport="webhook" 时生效） */
   webhook?: WebhookTransportConfig;
-  /** 群消息策略（默认 allowlist） */
+  /** 群消息策略（未配置时：有 groupAllowFrom → allowlist，否则 open） */
   groupPolicy?: GroupPolicy;
   /** 群白名单（groupPolicy 为 allowlist 时生效） */
   groupAllowFrom?: string[];

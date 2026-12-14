@@ -14,7 +14,7 @@ let passed = 0;
 let failed = 0;
 const failedTests: string[] = [];
 
-// ── 授权逻辑（与 src/gateway/event-handlers.ts 的 isApprovalAuthorized 一致）──
+// ── 授权逻辑（本地 mock，口径与 src/gateway/event-handlers.ts 的 isAccountAdmin 一致）──
 
 interface MockAccount {
   accountId: string;
