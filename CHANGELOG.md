@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Security
+
+- Admin commands (`/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`), approval buttons and the group "message mode" toggle now require an explicit admin list. `dmPolicy: "open"`, `"*"`, an empty `allowFrom` and `openclaw:approval-disabled` only decide who can chat. Previously anyone who could reach a `dmPolicy: "open"` bot could export logs and disable approvals.
+- Approvals and commands reported to the host now carry a real authorization result instead of "authorized for everyone".
+
+### Added
+
+- Host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`) grant admin rights, same as `allowFrom`.
+
+### Changed
+
+- **Breaking: `allowlist` with an empty list now denies everyone** (private chat and groups), and `pairing` with an empty `allowFrom` goes through pairing. If private chat stops answering, add OpenIDs to `allowFrom` or set `dmPolicy` to `"open"` / `"pairing"`.
+- Manual credential setup writes `dmPolicy: "open"` + `openclaw:approval-disabled` instead of `allowFrom: ["*"]`; add your OpenID to `allowFrom` to use admin commands.
+- Allowlist matching ignores case and strips the `qqbot:` prefix.
+
+### Fixed
+
+- Approval buttons sent a truncated id and the wrong decision.
+- Approval buttons and the group config toggle now work in group chats.
+
+---
+
 ## [2.0.4] - 2026-09-11
 
 ### Added

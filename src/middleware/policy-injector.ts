@@ -11,6 +11,7 @@
 import type { Middleware } from '@tencent-connect/qqbot-nodejs';
 import type { ResolvedQQBotAccount } from '../types.js';
 import { DEFAULT_DM_POLICY, DEFAULT_GROUP_POLICY, resolveGroupConfigFromAccount } from '../config.js';
+import { resolveOwnerAdminEntriesFromRuntime } from '../auth/admin-allowlist.js';
 
 /**
  * 创建 policy injector 中间件。
@@ -24,7 +25,10 @@ import { DEFAULT_DM_POLICY, DEFAULT_GROUP_POLICY, resolveGroupConfigFromAccount 
  *     ignoreOtherMentions: boolean,
  *     historyLimit: number,
  *     // ... 可扩展任意字段
- *   }
+ *   },
+ *   // 访问控制：c2cMode / groupMode / allowFrom / groupAllowFrom
+ *   // 管理授权：宿主 commands.ownerAllowFrom 中适用于本账户的条目（拿不到配置时为空）
+ *   ownerAllowFrom: string[],
  * }
  * ```
  *
@@ -34,7 +38,10 @@ import { DEFAULT_DM_POLICY, DEFAULT_GROUP_POLICY, resolveGroupConfigFromAccount 
  * ```
  * 自定义中间件通过 `ctx.state.policy` 读取即可。
  */
-export function createPolicyInjector(account: ResolvedQQBotAccount): Middleware {
+export function createPolicyInjector(
+  account: ResolvedQQBotAccount,
+  opts: { getRuntime?: () => any } = {},
+): Middleware {
   return async (ctx, next) => {
     const msg = ctx.message as any;
     const scope = msg.kind as 'c2c' | 'group' | 'dm' | 'channel';
@@ -51,6 +58,7 @@ export function createPolicyInjector(account: ResolvedQQBotAccount): Middleware 
         ?? (groupAllowFrom.length > 0 ? 'allowlist' : DEFAULT_GROUP_POLICY),
       allowFrom: account.config?.allowFrom ?? [],
       groupAllowFrom,
+      ownerAllowFrom: readOwnerAdminEntries(opts.getRuntime, account.accountId),
     };
 
     if (scope === 'group') {
@@ -67,4 +75,14 @@ export function createPolicyInjector(account: ResolvedQQBotAccount): Middleware 
     ctx.state.policy = policy;
     await next();
   };
+}
+
+/** 取 runtime 再读 owner 条目；runtime 取不到或配置不可用时按无名单处理（不授予） */
+function readOwnerAdminEntries(getRuntime: (() => unknown) | undefined, accountId: string): string[] {
+  if (!getRuntime) return [];
+  try {
+    return resolveOwnerAdminEntriesFromRuntime(getRuntime(), accountId);
+  } catch {
+    return [];
+  }
 }

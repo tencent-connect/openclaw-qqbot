@@ -161,6 +161,10 @@ AI can send videos directly. Supports local files and URLs.
 
 The plugin provides built-in slash commands that are intercepted before reaching the AI queue, giving instant responses for diagnostics and management.
 
+#### 🔑 Command Authorization
+
+Admin commands (`/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`) and approval buttons are limited to the admin list: the account's `allowFrom`, or host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`). `open`, `"*"` and an empty `allowFrom` only decide who can chat. `ownerAllowFrom` entries do not open chat access: with `dmPolicy` set to `allowlist` the sender must also be in `allowFrom`. They matter for `open` / `pairing` private chats, for groups admitted by `groupAllowFrom`, and for approval buttons and the group mode toggle. Send `/bot-me` to see your OpenID.
+
 #### `/bot-ping` — Latency Test
 
 > **You**: `/bot-ping`
@@ -580,6 +584,30 @@ Besides `requireMention`, each group supports these settings:
 }
 ```
 
+#### Private Chat Access Control (`dmPolicy`)
+
+`dmPolicy` decides who can chat with the bot in private chat (default `allowlist`):
+
+| Policy | Description |
+|--------|-------------|
+| `"allowlist"` (default) | Only `allowFrom` OpenIDs are allowed; an **empty `allowFrom` denies everyone** |
+| `"open"` | Everyone can chat (admin commands still require the admin list above) |
+| `"pairing"` | Unknown users get a pairing code that an admin approves with `/bot-pairing approve <code>` |
+| `"disabled"` | Private chats are disabled entirely |
+
+```json
+{
+  "channels": {
+    "qqbot": {
+      "dmPolicy": "allowlist",
+      "allowFrom": ["YOUR_OPENID"]
+    }
+  }
+}
+```
+
+> Bot not answering private chats after upgrading from 2.0.4 or earlier? `allowFrom` is probably empty.
+
 #### Group Access Control (`groupPolicy`)
 
 Control which groups are allowed via `groupPolicy`:
@@ -587,7 +615,7 @@ Control which groups are allowed via `groupPolicy`:
 | Policy | Description |
 |--------|-------------|
 | `"open"` (default) | All groups are allowed |
-| `"allowlist"` | Only groups in `groupAllowFrom` are allowed |
+| `"allowlist"` | Only groups in `groupAllowFrom` are allowed; an empty `groupAllowFrom` denies every group |
 | `"disabled"` | Group chats are disabled entirely |
 
 ```json

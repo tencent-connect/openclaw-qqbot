@@ -16,7 +16,7 @@ import { getApprovalHandler } from '../features/approval-handler.js';
 import { recordKnownUser } from '../features/proactive.js';
 import { cacheMsgId } from '../features/msgid-cache.js';
 import { getAdapters } from '../adapter/resolve.js';
-import { isAdminAuthorized } from '../auth/admin-allowlist.js';
+import { isPolicyAdmin, resolveOwnerAdminEntriesFromRuntime } from '../auth/admin-allowlist.js';
 import { resolveGroupConfigFromAccount, resolveGroupPolicy, resolveMentionPatterns } from '../config.js';
 import { getPackageVersion } from '../utils/pkg-version.js';
 import { getOpenClawVersion } from '../bot-instance.js';
@@ -80,12 +80,13 @@ export async function handleInteraction(
   log: PluginLogger,
   acknowledgeInteraction: (id: string, code?: number, data?: Record<string, unknown>) => Promise<void>,
 ): Promise<void> {
+  // 宿主 commands.ownerAllowFrom 中适用于本账户的条目，交互回调的鉴权与命令共用
   if (event.data?.type === INTERACTION_QUERY) {
     await handleConfigQuery(event, account, runtime, log, acknowledgeInteraction);
     return;
   }
   if (event.data?.type === INTERACTION_UPDATE) {
-    await handleConfigUpdate(event, account, runtime, log);
+    await handleConfigUpdate(event, account, runtime, log, resolveOwnerAdminEntriesFromRuntime(runtime, account.accountId));
     try {
       const adapters = getAdapters(runtime);
       const cfg = adapters.getConfig?.() ?? {};
@@ -103,7 +104,7 @@ export async function handleInteraction(
   await handleApprovalButton(event, account, log, acknowledgeInteraction, (approvalId, decision) => {
     const handler = getApprovalHandler(account.accountId);
     return handler ? handler.resolveApproval(approvalId, decision) : Promise.resolve(false);
-  });
+  }, resolveOwnerAdminEntriesFromRuntime(runtime, account.accountId));
 }
 
 // ── Interaction 子处理 ──
@@ -137,7 +138,8 @@ async function handleConfigQuery(
 /**
  * 群配置更新（QQ 客户端"消息模式"开关）。
  *
- * 只允许账户 allowFrom 显式名单内的操作者修改本群的 @ 门控；
+ * 只允许账户管理名单内的操作者（账户 allowFrom 显式条目，或宿主 commands.ownerAllowFrom
+ * 的适用条目）修改本群的 @ 门控；
  * 拿不到操作者或不在名单内一律拒绝。拒绝后不写配置，
  * handleInteraction 仍会按当前配置回应，客户端界面回到实际状态。
  */
@@ -146,6 +148,7 @@ export async function handleConfigUpdate(
   account: ResolvedQQBotAccount,
   runtime: PluginRuntime,
   log: PluginLogger,
+  ownerEntries: string[] = [],
 ): Promise<void> {
   const resolved = (event.data as any)?.resolved;
   const update = resolved?.claw_cfg;
@@ -157,7 +160,7 @@ export async function handleConfigUpdate(
 
   const operatorId = resolveOperatorId(event);
 
-  if (!isAccountAdmin(account, operatorId)) {
+  if (!isAccountAdmin(account, operatorId, ownerEntries)) {
     log.warn(`interaction update denied: group=${groupOpenid} operator=${operatorId ?? 'unknown'} requireMention=${update.require_mention}`);
     return;
   }
@@ -184,6 +187,7 @@ export async function handleApprovalButton(
   log: PluginLogger,
   ack: (id: string) => Promise<void>,
   resolve: ApprovalResolver,
+  ownerEntries: string[] = [],
 ): Promise<void> {
   try { await ack(event.id); } catch { /* ignore */ }
 
@@ -199,9 +203,9 @@ export async function handleApprovalButton(
   const approvalId = body.slice(0, -1).join(':');
   if (!approvalId || !APPROVAL_DECISIONS.includes(decision)) return;
 
-  // 身份授权校验：操作者需在 allowFrom 显式名单中
+  // 身份授权校验：操作者需在管理名单中（宿主 owner 条目或 allowFrom 显式名单）
   const operatorId = resolveOperatorId(event);
-  if (!isAccountAdmin(account, operatorId)) {
+  if (!isAccountAdmin(account, operatorId, ownerEntries)) {
     log.warn(`[approval] unauthorized operator=${operatorId ?? 'unknown'} account=${account.accountId}`);
     return;
   }
@@ -236,11 +240,11 @@ function resolveOperatorId(event: InteractionEvent): string | undefined {
 
 /**
  * 校验操作者是否为账户管理员（可执行管理命令、审批、修改群配置）。
- * 规则：操作者必须在 allowFrom 的显式名单中；空名单、通配 "*"、
- * 审批锁定 sentinel 都不构成授权（与斜杠命令鉴权同一口径）。
+ * 规则同斜杠命令鉴权：宿主 owner 条目或账户 allowFrom 显式名单命中任一即可；
+ * 空名单、通配 "*"、审批锁定 sentinel 都不构成授权。
  */
-function isAccountAdmin(account: ResolvedQQBotAccount, operatorId?: string): boolean {
-  return isAdminAuthorized(account.config?.allowFrom, operatorId);
+function isAccountAdmin(account: ResolvedQQBotAccount, operatorId?: string, ownerEntries: string[] = []): boolean {
+  return isPolicyAdmin({ allowFrom: account.config?.allowFrom, ownerAllowFrom: ownerEntries }, operatorId);
 }
 
 function buildClawCfg(
