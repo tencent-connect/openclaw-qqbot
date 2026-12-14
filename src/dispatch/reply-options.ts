@@ -1,9 +1,12 @@
 /**
  * 按 QQ 传输能力订阅 replyOptions。
  *
- * 文本车道不变：
- *   static-blocks：文本只走 deliver(kind=block|final)
- *   native-stream：onPartialReply 写入 StreamingController，返回 true
+ * 文本车道：
+ *   static-blocks：文本只走 deliver(kind=block|final)，开启分块投递让中间内容尽早发出
+ *   native-stream：onPartialReply 写入 StreamingController 做预览草稿，返回 true；
+ *                  同时关闭宿主的分块投递（disableBlockStreaming）：草稿已经在展示正文，
+ *                  分块文本还会经过宿主的 Markdown 规范化，与草稿不逐字相同，对不上就会重复发送。
+ *                  关闭后正文只在收尾时以 deliver(kind=final) 投递一次，由投递层与草稿对账补发。
  *
  * 其余 GetReplyOptions agent 事件一律订阅做日志监控，返回 false，
  * 不把工具名 / reasoning / plan 发到 QQ。
@@ -64,7 +67,7 @@ export function createQqbotReplyOptions(params: {
   return {
     abortSignal,
     runId,
-    disableBlockStreaming: false,
+    disableBlockStreaming: !!streamingController,
     commentaryPayloadsEnabled: true,
     allowToolLifecycleWhenProgressHidden: true,
     suppressDefaultToolProgressMessages: true,
@@ -72,6 +75,12 @@ export function createQqbotReplyOptions(params: {
     ...createMonitoredAgentEventHandlers(eventLog),
     ...(streamingController
       ? {
+          // 宿主在每条 assistant 消息开始前触发，且已先刷新流式分片：上一段草稿到此结束
+          onAssistantMessageStart: (): false => {
+            eventLog?.debug('onAssistantMessageStart');
+            void streamingController.endSegment('assistant_message_start');
+            return false;
+          },
           onPartialReply: async (payload: { text?: string }): Promise<ProgressResult> => {
             const text = payload.text ?? '';
             eventLog?.debug(`onPartialReply textLen=${text.length}`);

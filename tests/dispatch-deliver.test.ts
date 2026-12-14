@@ -1,17 +1,17 @@
 /**
- * 出站车道：kind=block / tool / final 与 native-stream 互斥。
+ * 出站车道：kind=block / tool / final 与 native-stream 的文本归属与草稿对账。
  *
- * 运行方式: npx tsx tests/dispatch-deliver.test.ts
+ * 运行方式: npm run test:deliver
  */
 import assert from 'node:assert/strict';
 import type { DeliverContext, DeliverPayload } from '../src/outbound/deliver-pipeline.js';
 import type { PluginLogger } from '../src/utils/plugin-logger.js';
 import { formatLogTextPreview } from '../src/utils/log-text-preview.js';
+import type { StreamSettlement } from '../src/outbound/streaming-controller.js';
 import {
   deliverDispatchPayload,
   deliverDispatchPayloadSafe,
   filterDeliveredMedia,
-  streamOwnsText,
   type DispatchDeliverState,
   type StreamTextOwner,
 } from '../src/dispatch/dispatch-deliver.js';
@@ -45,15 +45,25 @@ function createLogSpy(): { log: PluginLogger; lines: string[] } {
   return { log: sink, lines };
 }
 
-function createStreamOwner(overrides: Partial<StreamTextOwner> = {}): StreamTextOwner & { finalized: number } {
+function createStreamOwner(overrides: Partial<StreamTextOwner> = {}): StreamTextOwner & {
+  absorbed: string[];
+  settled: string[];
+  noted: string[];
+} {
   const owner = {
-    hasStarted: false,
-    shouldFallbackToStatic: false,
-    isTerminal: false,
-    finalized: 0,
-    async finalize() {
-      owner.finalized += 1;
-      owner.isTerminal = true;
+    absorbed: [] as string[],
+    settled: [] as string[],
+    noted: [] as string[],
+    async absorbBlock(text: string) {
+      owner.absorbed.push(text);
+      return false;
+    },
+    async settle(finalText: string): Promise<StreamSettlement> {
+      owner.settled.push(finalText);
+      return { kind: 'static', text: finalText };
+    },
+    noteShownText(text: string) {
+      owner.noted.push(text);
     },
     ...overrides,
   };
@@ -99,15 +109,6 @@ function createState(overrides: Partial<DispatchDeliverState> = {}): {
   }
   return { state, replies, media, logLines: lines };
 }
-
-console.log('\n=== streamOwnsText ===');
-
-await test('stream owns text only after it has started and has not fallen back', () => {
-  assert.equal(streamOwnsText(null), false);
-  assert.equal(streamOwnsText(createStreamOwner({ hasStarted: false })), false);
-  assert.equal(streamOwnsText(createStreamOwner({ hasStarted: true, shouldFallbackToStatic: true })), false);
-  assert.equal(streamOwnsText(createStreamOwner({ hasStarted: true, shouldFallbackToStatic: false })), true);
-});
 
 console.log('\n=== static-blocks ===');
 
@@ -182,36 +183,68 @@ await test('kind=block voice payload goes through deliverReply intact', async ()
   assert.deepEqual(media, []);
 });
 
-console.log('\n=== native-stream ===');
+console.log('\n=== draft reconciliation ===');
 
-await test('kind=block text is skipped once the stream owns the lane', async () => {
-  const stream = createStreamOwner({ hasStarted: true });
+await test('kind=block text is skipped when the draft already shows it', async () => {
+  const stream = createStreamOwner();
+  const absorb = stream.absorbBlock.bind(stream);
+  stream.absorbBlock = async (text) => {
+    await absorb(text);
+    return true;
+  };
   const { state, replies } = createState({ streamingController: stream });
   await deliverDispatchPayload({ text: 'streamed already' }, { kind: 'block' }, state);
   assert.deepEqual(replies, []);
-  assert.equal(stream.finalized, 0);
+  assert.deepEqual(stream.absorbed, ['streamed already']);
 });
 
-await test('kind=final finalizes the stream and skips static text', async () => {
-  const stream = createStreamOwner({ hasStarted: true });
+await test('kind=block text the draft does not show is sent and recorded', async () => {
+  const stream = createStreamOwner();
   const { state, replies } = createState({ streamingController: stream });
-  await deliverDispatchPayload({ text: 'done' }, { kind: 'final' }, state);
-  assert.equal(stream.finalized, 1);
-  assert.deepEqual(replies, []);
+  await deliverDispatchPayload({ text: 'not streamed' }, { kind: 'block' }, state);
+  assert.deepEqual(replies.map((r) => r.payload.text), ['not streamed']);
+  assert.deepEqual(stream.noted, ['not streamed']);
 });
 
-await test('stream fallback to static sends the final payload', async () => {
-  const stream = createStreamOwner({ hasStarted: true });
-  stream.finalize = async () => {
-    stream.finalized += 1;
-    stream.isTerminal = true;
-    stream.shouldFallbackToStatic = true;
+await test('kind=final sends nothing when the draft shows the whole text, but still forwards media', async () => {
+  const stream = createStreamOwner();
+  const settle = stream.settle.bind(stream);
+  stream.settle = async (text) => {
+    await settle(text);
+    return { kind: 'none' };
   };
-  const { state, replies, logLines } = createState({ streamingController: stream });
+  const { state, replies, media } = createState({ streamingController: stream });
+  await deliverDispatchPayload(
+    { text: 'done', mediaUrl: 'https://cdn/a.png' },
+    { kind: 'final' },
+    state,
+  );
+  assert.deepEqual(replies, []);
+  assert.deepEqual(media, ['https://cdn/a.png']);
+  assert.deepEqual(stream.settled, ['done']);
+});
+
+await test('kind=final sends only the missing tail', async () => {
+  const stream = createStreamOwner({ settle: async () => ({ kind: 'tail', text: 'rld' }) });
+  const { state, replies } = createState({ streamingController: stream });
+  await deliverDispatchPayload({ text: 'Hello world' }, { kind: 'final' }, state);
+  assert.deepEqual(replies.map((r) => r.payload.text), ['rld']);
+  assert.deepEqual(stream.noted, ['rld']);
+});
+
+await test('kind=final sends the full text when the draft differs from it', async () => {
+  const stream = createStreamOwner();
+  const { state, replies } = createState({ streamingController: stream });
   await deliverDispatchPayload({ text: 'fallback text' }, { kind: 'final' }, state);
-  assert.equal(stream.finalized, 1);
   assert.deepEqual(replies.map((r) => r.payload.text), ['fallback text']);
-  assert.ok(logLines.some((line) => line.includes('streaming fallback to static')));
+  // 静态发送的正文记入已展示内容，后续对账据此判断
+  assert.deepEqual(stream.noted, ['fallback text']);
+});
+
+await test('kind=final without a draft controller keeps the static behaviour', async () => {
+  const { state, replies } = createState();
+  await deliverDispatchPayload({ text: 'plain answer' }, { kind: 'final' }, state);
+  assert.deepEqual(replies.map((r) => r.payload.text), ['plain answer']);
 });
 
 await test('kind=final after a block still forwards only new media', async () => {

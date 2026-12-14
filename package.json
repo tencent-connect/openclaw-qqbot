@@ -39,7 +39,9 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "lint:runtime": "npx tsx src/runtime-adapter/lint-runtime-access.ts",
-    "test:gateway": "vitest run tests/gateway-lifecycle.test.ts tests/gateway-transport.test.ts"
+    "test:gateway": "vitest run tests/gateway-lifecycle.test.ts tests/gateway-transport.test.ts",
+    "test:streaming": "vitest run tests/streaming-controller.test.ts",
+    "test:deliver": "esbuild tests/dispatch-deliver.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/dispatch-deliver.test.mjs && node node_modules/.cache/dispatch-deliver.test.mjs"
   },
   "dependencies": {
     "@tencent-connect/qqbot-connector": "1.2.0",
