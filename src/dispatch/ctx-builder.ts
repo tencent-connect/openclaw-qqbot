@@ -41,6 +41,14 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
   const voiceUrls = processed?.remoteMediaUrls?.filter((_: string, i: number) =>
     processed.remoteMediaUrls?.[i]?.startsWith?.('audio/')) ?? [];
 
+  // 传给模型的媒体：被引用消息的附件在前，当前消息的附件在后
+  const quotedAttachments = ctx.state.quotedAttachments as
+    | { localMediaPaths?: string[]; localMediaTypes?: string[]; remoteMediaUrls?: string[] }
+    | undefined;
+  const mediaPaths = [...(quotedAttachments?.localMediaPaths ?? []), ...(processed?.localMediaPaths ?? [])];
+  const mediaTypes = [...(quotedAttachments?.localMediaTypes ?? []), ...(processed?.localMediaTypes ?? [])];
+  const mediaUrls = [...(quotedAttachments?.remoteMediaUrls ?? []), ...(processed?.remoteMediaUrls ?? [])];
+
   const msgTimestamp = (msg as any).timestamp ?? (msg as any).Timestamp;
 
   return adapters.buildInboundContext?.({
@@ -97,18 +105,18 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
     extra: {
       ...(isSlashCommand ? { CommandSource: 'text' } : {}),
       ...(groupId ? { QQGroupOpenid: groupId } : {}),
-      ...(processed?.localMediaPaths?.length
+      ...(mediaPaths.length
         ? {
-            MediaPaths: processed.localMediaPaths,
-            MediaPath: processed.localMediaPaths[0],
-            MediaTypes: processed.localMediaTypes,
-            MediaType: processed.localMediaTypes?.[0],
+            MediaPaths: mediaPaths,
+            MediaPath: mediaPaths[0],
+            MediaTypes: mediaTypes,
+            MediaType: mediaTypes[0],
           }
         : {}),
-      ...(processed?.remoteMediaUrls?.length
+      ...(mediaUrls.length
         ? {
-            MediaUrls: processed.remoteMediaUrls,
-            MediaUrl: processed.remoteMediaUrls[0],
+            MediaUrls: mediaUrls,
+            MediaUrl: mediaUrls[0],
           }
         : {}),
     },

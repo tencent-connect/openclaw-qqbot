@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - Host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`) grant admin rights, same as `allowFrom`.
+- Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
 
 ### Changed
 
