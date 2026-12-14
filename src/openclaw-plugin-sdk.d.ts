@@ -271,6 +271,13 @@ declare module "openclaw/plugin-sdk" {
    */
   export interface ChannelPluginMessaging {
     normalizeTarget?: (target: string) => string | undefined;
+    /** 宿主在查询会话目录前判断目标是私聊、群还是频道；隐式向主人投递要求返回 direct */
+    inferTargetChatType?: (params: { to: string }) => 'direct' | 'group' | 'channel' | undefined;
+    /** 把私聊会话的 peerId 还原为发送目标；返回 null 时宿主回退到默认写法 */
+    resolveDeliveryTarget?: (params: { conversationId: string; parentConversationId?: string }) => {
+      to?: string;
+      threadId?: string;
+    } | null;
     targetResolver?: TargetResolver;
     [key: string]: unknown;
   }

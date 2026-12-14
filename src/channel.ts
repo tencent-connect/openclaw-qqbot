@@ -30,7 +30,12 @@ import { sendMedia } from './outbound/media-send.js';
 import { createPluginLogger, type PluginLogger } from './utils/plugin-logger.js';
 import { qqbotSetupWizard } from './setup/surface.js';
 import { qqbotLogin, startQrLogin, waitQrLogin } from './setup/login.js';
-import { normalizeTarget, isQQBotTarget } from './outbound/target.js';
+import {
+  normalizeTarget,
+  isQQBotTarget,
+  inferTargetChatType,
+  resolveDirectDeliveryTarget,
+} from './outbound/target.js';
 import { sanitizeQQBotText } from './outbound/sanitize.js';
 import { runAccountGateway, logoutAndClearCredentials, stopAccountGracefully } from './gateway/lifecycle.js';
 import { loadCredentialBackup } from './features/credential-backup.js';
@@ -178,6 +183,10 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
   // ── Messaging ──
   messaging: {
     normalizeTarget,
+    // 宿主向主人隐式投递（心跳、通知）前，靠它确认目标是私聊；不实现时宿主一律报 no-route
+    inferTargetChatType,
+    // 宿主按私聊会话发起投递时，靠它得到 QQ Bot 的发送目标；不实现时宿主会写成 user:c2c:<openid>
+    resolveDeliveryTarget: resolveDirectDeliveryTarget,
     targetResolver: {
       looksLikeId: isQQBotTarget,
       hint: 'QQ Bot 目标格式: qqbot:c2c:openid (私聊) 或 qqbot:group:groupid (群聊)',
