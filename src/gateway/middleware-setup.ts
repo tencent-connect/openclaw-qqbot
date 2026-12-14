@@ -125,7 +125,7 @@ export function setupMiddlewares(bot: QQBot, account: ResolvedQQBotAccount, opts
     store: getPersistedRefIndexStore(account.accountId),
   }));
 
-  // 13. 附件处理（语音 STT 转录 + 图片/文件下载）
+  // 13. 附件处理（语音 STT 转录 + 图片/文件下载，含被引用消息的附件）
   bot.use(attachmentProcessor({ getRuntime: opts.getRuntime }));
 
   // 14. 上下文组装（构建框架规约的 body）

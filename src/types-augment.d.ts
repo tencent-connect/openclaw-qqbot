@@ -12,6 +12,7 @@
  * - mention:               mentionGate 中间件 → @bot 判定结果
  * - command:               slashCommand 中间件 → 解析的命令
  * - processedAttachments:  attachmentProcessor 中间件 → 语音 STT、图片 URL
+ * - quotedAttachments:     attachmentProcessor 中间件 → 被引用消息的附件（结构同 processedAttachments）
  */
 import '@tencent-connect/qqbot-nodejs';
 import type { AssembledBody } from './dispatch/body-assembler.js';
@@ -48,7 +49,9 @@ declare module '@tencent-connect/qqbot-nodejs' {
       name: string;
       args: string;
     };
-    /** attachmentProcessor 处理的附件结果 */
+    /** attachmentProcessor 处理的当前消息附件结果 */
     processedAttachments?: ProcessedAttachments;
+    /** attachmentProcessor 处理的被引用消息附件结果（不存在或无附件时为空） */
+    quotedAttachments?: ProcessedAttachments;
   }
 }

@@ -1,15 +1,18 @@
 /**
  * 入站附件处理中间件
  *
- * 处理入站消息中的语音/图片/视频附件：
+ * 处理入站消息中的语音/图片/视频附件，以及被引用消息的附件：
  * - 语音：下载 → SILK转WAV → STT转文字 → 写入 ctx.state.processedAttachments
- * - 图片：提取 URL 列表
+ * - 图片：下载到本地（失败时回退 URL）
+ * - 被引用消息的附件：取引用事件自带的附件，同样处理后单独写入 ctx.state.quotedAttachments
  * - 其他：标记为附件描述
  *
- * 插入位置：envelopeFormatter 之前
+ * 插入位置：quoteRef 之后、envelopeFormatter 之前
+ *
+ * ctx.state.processedAttachments 只描述当前消息的附件；被引用消息的附件放在 ctx.state.quotedAttachments。
  */
 import * as path from 'node:path';
-import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
+import type { MiddlewareContext, ResolvedQuote } from '@tencent-connect/qqbot-nodejs';
 import {
   convertSilkToWav,
   isVoiceAttachment,
@@ -51,21 +54,74 @@ export function attachmentProcessor(opts: AttachmentMiddlewareOptions) {
   return async (ctx: MiddlewareContext, next: () => Promise<void>) => {
     const msg = ctx.message;
     const attachments = msg.attachments as MessageAttachment[] | undefined;
+    const quote = ctx.state.quote as ResolvedQuote | undefined;
+    // 与当前消息附件 URL 相同的被引用附件不重复处理
+    const currentUrls = new Set((attachments ?? []).map((a) => normalizeUrl(a.url)));
+    const quoted = resolveQuotedAttachments(quote, currentUrls);
 
-    if (attachments?.length) {
+    if (attachments?.length || quoted.length > 0) {
       const runtime = opts.getRuntime();
       const adapters = getAdapters(runtime);
       const cfg = (adapters.getConfig?.() ?? {}) as Record<string, unknown>;
       const log = ctx.log;
-      const result = await processAttachments(attachments, cfg, log);
+      const [current, quotedResult] = await Promise.all([
+        attachments?.length
+          ? processAttachments(attachments, cfg, log)
+          : Promise.resolve(undefined),
+        quoted.length > 0
+          ? processAttachments(quoted, cfg, log)
+          : Promise.resolve(undefined),
+      ]);
 
-      if (result.voiceText || result.imageUrls.length > 0 || result.otherInfo || result.localMediaPaths.length > 0) {
-        ctx.state.processedAttachments = result;
+      // 当前消息附件与被引用消息附件分别存放，互不混入
+      if (current && hasContent(current)) {
+        ctx.state.processedAttachments = current;
+      }
+      if (quotedResult && hasContent(quotedResult)) {
+        ctx.state.quotedAttachments = quotedResult;
       }
     }
 
     await next();
   };
+}
+
+// ── 被引用消息的附件 ──
+
+/**
+ * 取出被引用消息的附件（QQ 随引用事件推送的 msg_elements）。
+ * 图片、语音、文件/视频都保留，交给 processAttachments 按当前消息附件同样的方式处理；
+ * 只取带 URL 的附件。
+ */
+export function resolveQuotedAttachments(
+  quote: ResolvedQuote | undefined,
+  excludeUrls: Set<string> = new Set<string>(),
+): MessageAttachment[] {
+  if (!quote) return [];
+
+  const result: MessageAttachment[] = [];
+  for (const att of quote.attachments ?? []) {
+    const url = normalizeUrl(att.url);
+    if (!url || excludeUrls.has(url)) continue;
+    result.push({
+      content_type: att.contentType || 'application/octet-stream',
+      url,
+      ...(att.filename ? { filename: att.filename } : {}),
+      ...(att.asrText ? { asr_refer_text: att.asrText } : {}),
+    });
+    excludeUrls.add(url);
+  }
+
+  return result;
+}
+
+function hasContent(result: ProcessedAttachments): boolean {
+  return !!result.voiceText || result.imageUrls.length > 0 || !!result.otherInfo || result.localMediaPaths.length > 0;
+}
+
+function normalizeUrl(url: string | undefined): string {
+  if (!url) return '';
+  return url.startsWith('//') ? `https:${url}` : url;
 }
 
 // ── 核心处理逻辑 ──
@@ -280,11 +336,6 @@ function cfg2stt(sttCfg: NonNullable<ReturnType<typeof resolveSTTConfig>>): Reco
 }
 
 // ── 文件工具 ──
-
-function normalizeUrl(url: string | undefined): string {
-  if (!url) return '';
-  return url.startsWith('//') ? `https:${url}` : url;
-}
 
 async function downloadMediaFile(
   url: string,

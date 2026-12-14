@@ -6,7 +6,8 @@
  *   - ctx.state.quote                  ← quoteRef
  *   - ctx.state.history                ← historyBuffer
  *   - ctx.state.mention                ← mentionGate
- *   - ctx.state.processedAttachments   ← attachmentProcessor（语音 STT、图片 URL）
+ *   - ctx.state.processedAttachments   ← attachmentProcessor（当前消息的语音 STT、图片 URL、附件描述）
+ *   - ctx.state.quotedAttachments      ← attachmentProcessor（被引用消息的附件，结构同上）
  *
  * 本模块仅负责"按框架协议把上述上下文拼成最终字符串"，是纯函数。
  *
@@ -64,6 +65,7 @@ export function assembleBody(
   const wasMentioned = mentionState?.wasMentioned ?? false;
   const processed = ctx.state.processedAttachments as ProcessedAttachments | undefined;
   const quote = ctx.state.quote as ResolvedQuote | undefined;
+  const quoted = ctx.state.quotedAttachments as ProcessedAttachments | undefined;
   const history = ctx.state.history as HistoryEntry[] | undefined;
   const mergedMessages = ctx.state.mergedMessages as MiddlewareContext[] | undefined;
 
@@ -71,7 +73,7 @@ export function assembleBody(
   const userContent = buildUserContent(ctx.message.content ?? '', processed);
 
   // ── Layer 2: quotePart ──
-  const quotePart = buildQuotePart(quote);
+  const quotePart = buildQuotePart(quote, quoted);
 
   // ── Layer 3: userMessage（群带 [sender] 前缀 + (@you)，合并消息特殊处理） ──
   const userMessage = mergedMessages && mergedMessages.length > 0
@@ -79,7 +81,7 @@ export function assembleBody(
     : buildUserMessage({ msg, userContent, quotePart, isGroup, wasMentioned });
 
   // ── Layer 4: dynamicCtx（媒体元数据块 + msg_elements 上下文） ──
-  const dynamicCtx = buildDynamicCtx(processed, msg, quote);
+  const dynamicCtx = buildDynamicCtx(processed, quoted, msg, quote);
 
   // ── Layer 5: agentBody（命令直通 / 群被@时前置历史） ──
   const agentBody = buildAgentBody({
@@ -120,10 +122,17 @@ function buildUserContent(sanitizedRaw: string, processed: ProcessedAttachments 
 }
 
 /** Layer 2：[Quoted message begins]…[Quoted message ends] */
-function buildQuotePart(quote: ResolvedQuote | undefined): string {
+function buildQuotePart(quote: ResolvedQuote | undefined, quoted: ProcessedAttachments | undefined): string {
   if (!quote) return '';
-  const text = quote.text || 'Original content unavailable';
-  return `${QUOTE_BEGIN}\n${text}\n${QUOTE_END}\n${CURRENT_MSG}\n`;
+  const parts = [quote.text || 'Original content unavailable'];
+  // 被引用消息里的语音转录、文件/视频描述紧跟在引用文本之后
+  if (quoted?.voiceText) {
+    parts.push(quoted.voiceText);
+  }
+  if (quoted?.otherInfo) {
+    parts.push(quoted.otherInfo);
+  }
+  return `${QUOTE_BEGIN}\n${parts.join('\n')}\n${QUOTE_END}\n${CURRENT_MSG}\n`;
 }
 
 /** Layer 3：quote + [Sender] {content}{(@you)?} */
@@ -209,13 +218,19 @@ function allSameSender(messages: MiddlewareContext[]): boolean {
   return messages.every((c) => c.message.senderId === first);
 }
 
-/** Layer 4：- Images / - Voice / - ASR 元数据块 + msg_elements 引用上下文 */
+/** Layer 4：- Quoted images / - Images / - Voice / - ASR 元数据块 + msg_elements 引用上下文 */
 function buildDynamicCtx(
   processed: ProcessedAttachments | undefined,
+  quoted: ProcessedAttachments | undefined,
   msg: QQBotInboundMessage,
   quote: ResolvedQuote | undefined,
 ): string {
   const lines: string[] = [];
+
+  // Quoted images：被引用消息的图片（排在当前消息图片之前传给模型）
+  if (quoted?.imageUrls.length) {
+    lines.push(`- Quoted images: ${quoted.imageUrls.join(', ')}`);
+  }
 
   // Images
   if (processed?.imageUrls.length) {

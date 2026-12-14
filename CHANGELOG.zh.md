@@ -14,6 +14,7 @@
 ### 新增
 
 - 宿主 `commands.ownerAllowFrom` 中适用于本账户的条目（`"qqbot:<OpenID>"`、`"account:qqbot:<账户ID>:<OpenID>"`、不带前缀的 `"<OpenID>"`）与 `allowFrom` 一样授予管理权限。
+- 引用消息并 @机器人时，被引用消息的附件（图片、语音、文件）也会传给模型。
 
 ### 变更
 
