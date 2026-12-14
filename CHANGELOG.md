@@ -20,11 +20,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Breaking: `allowlist` with an empty list now denies everyone** (private chat and groups), and `pairing` with an empty `allowFrom` goes through pairing. If private chat stops answering, add OpenIDs to `allowFrom` or set `dmPolicy` to `"open"` / `"pairing"`.
 - Manual credential setup writes `dmPolicy: "open"` + `openclaw:approval-disabled` instead of `allowFrom: ["*"]`; add your OpenID to `allowFrom` to use admin commands.
 - Allowlist matching ignores case and strips the `qqbot:` prefix.
+- **`@tencent-connect/qqbot-nodejs` upgraded to 1.1.0**; Node.js 20 or later is now required.
 
 ### Fixed
 
 - Approval buttons sent a truncated id and the wrong decision.
 - Approval buttons and the group config toggle now work in group chats.
+- An account kept showing as connected after the WebSocket dropped; it now reports the disconnect and recovers on its own.
+- An account that exits with an error now releases its gateway and approval handler.
 
 ---
 

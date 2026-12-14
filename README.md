@@ -51,6 +51,8 @@ Scan to join the QQ group chat
 | 📦 **Large File Support** | Auto chunked upload for large files (parallel upload with retry), up to 100 MB |
 | 🔐 **Command Execution Approval** | AI requests approval via Inline Keyboard buttons before executing commands — tap to allow or deny |
 
+When the WebSocket drops, the channel status changes to disconnected while the SDK reconnects automatically, and returns to connected once READY or RESUMED is received. If the channel stays disconnected, OpenClaw's health monitor restarts the account. Only failures the SDK cannot recover from (for example a banned or sandbox-only bot) make the account exit with an error.
+
 ---
 
 ## 📸 Feature Showcase
