@@ -2,6 +2,18 @@
 
 如果你之前安装过 qqbot 插件，但不熟悉 `openclaw plugins` 升级命令或 `npm` 操作，建议优先使用项目内置脚本。
 
+## 2.0.5 升级须知
+
+2.0.5 是安全修复版本，有三处行为变化，升级前请确认配置：
+
+1. **管理指令和审批只认管理名单。** `dmPolicy: "open"`、`allowFrom: ["*"]`、空名单不再等于“所有人都能用管理指令”。把你的 OpenID（`/bot-me` 可查）加入 `channels.qqbot` 的 `allowFrom`，或加入宿主 `commands.ownerAllowFrom`（形如 `"qqbot:<OpenID>"`）。手动输入凭证安装的用户升级后必须补这一步。
+2. **`allowlist` + 空名单会拒绝所有人。** 如果私聊是 `dmPolicy: "allowlist"`（或没配）且 `allowFrom` 为空，升级后机器人不回私聊。修复方式：补 `allowFrom`，或把 `dmPolicy` 改成 `"open"` / `"pairing"`。
+3. **`allowFrom` 的匹配规则变了。** 忽略大小写、剥离 `qqbot:` 前缀；名单不是数组（如误写成字符串）时直接拒绝。
+
+受影响的管理指令：`/bot-logs`、`/bot-approve`、`/bot-clear-storage`、`/bot-streaming`、`/bot-group-always`、`/bot-upgrade`、`/bot-pairing approve`。
+
+改完配置后重启网关生效。
+
 ## 方式一：推荐（脚本升级）
 
 ### 1) 通过 npm 包升级（最省事，二选一）
