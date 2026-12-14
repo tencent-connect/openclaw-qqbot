@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - An account that exits with an error now releases its gateway and approval handler.
 - Streaming replies (private chat) no longer drop the end of an answer: the draft is only a preview, and the final text from the host is reconciled at the end of the turn. What the draft already shows is not resent, a missing ending is sent, and text the draft does not match is sent in full.
 - When replying to a message, the quoted message's id sent to the host was the id of the current message. It is now the id of the quoted message.
+- Heartbeat and other messages to the owner were skipped with `no-route` when the plugin did not tell the host that the target is a direct chat. The plugin now does.
+- Sending to a direct chat wrapped by the host as `user:c2c:<OpenID>` failed with "Unknown target". The plugin now tells the host its direct-chat target and also accepts the wrapped form.
 
 ---
 
