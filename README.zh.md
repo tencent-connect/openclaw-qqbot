@@ -156,6 +156,10 @@ AI 可直接发送视频，支持本地文件和公网 URL。
 
 插件内置一组斜杠指令，在消息进入 AI 队列前拦截处理，即时响应，用于诊断和管理。
 
+#### 🔑 指令鉴权
+
+管理指令（`/bot-logs`、`/bot-approve`、`/bot-clear-storage`、`/bot-streaming`、`/bot-group-always`、`/bot-upgrade`、`/bot-pairing approve`）和审批按钮仅限管理名单：账户的 `allowFrom`，或宿主 `commands.ownerAllowFrom` 中适用于本账户的条目（`"qqbot:<OpenID>"`、`"account:qqbot:<账户ID>:<OpenID>"`、不带前缀的 `"<OpenID>"`）。`open`、`"*"` 和空的 `allowFrom` 只决定谁可以聊天。`ownerAllowFrom` 条目不放开聊天准入：`dmPolicy` 为 `allowlist` 时，发送者必须同时在 `allowFrom` 中；它在 `open` / `pairing` 私聊、被 `groupAllowFrom` 放行的群，以及审批按钮和群消息模式开关上才单独起作用。发送 `/bot-me` 可查看自己的 OpenID。
+
 #### `/bot-ping` — 延迟测试
 
 > **你**：`/bot-ping`
@@ -577,6 +581,30 @@ openclaw message send --channel "qqbot" \
 }
 ```
 
+#### 私聊访问控制（dmPolicy）
+
+`dmPolicy` 决定谁可以和机器人私聊（默认 `allowlist`）：
+
+| 策略 | 说明 |
+|------|------|
+| `"allowlist"`（默认） | 仅 `allowFrom` 中的 OpenID 可用；**`allowFrom` 为空时所有人被拒** |
+| `"open"` | 所有人均可私聊（管理指令仍要求上面的管理名单） |
+| `"pairing"` | 陌生用户会收到配对码，由管理员执行 `/bot-pairing approve <配对码>` 放行 |
+| `"disabled"` | 完全禁用私聊 |
+
+```json
+{
+  "channels": {
+    "qqbot": {
+      "dmPolicy": "allowlist",
+      "allowFrom": ["你的OPENID"]
+    }
+  }
+}
+```
+
+> 从 2.0.4 及更早版本升级后机器人不回私聊？多半是 `allowFrom` 为空。
+
 #### 群访问控制（groupPolicy）
 
 通过 `groupPolicy` 控制哪些群允许机器人加入并接收消息：
@@ -584,7 +612,7 @@ openclaw message send --channel "qqbot" \
 | 策略 | 说明 |
 |------|------|
 | `"open"`（默认） | 所有群均可使用 |
-| `"allowlist"` | 仅 `groupAllowFrom` 白名单中的群可使用 |
+| `"allowlist"` | 仅 `groupAllowFrom` 白名单中的群可使用；`groupAllowFrom` 为空时所有群被拒 |
 | `"disabled"` | 禁止所有群聊 |
 
 ```json

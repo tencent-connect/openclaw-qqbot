@@ -4,6 +4,30 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [Unreleased]
+
+### 安全
+
+- 管理指令（`/bot-logs`、`/bot-approve`、`/bot-clear-storage`、`/bot-streaming`、`/bot-group-always`、`/bot-upgrade`、`/bot-pairing approve`）、审批按钮和群“消息模式”开关现在要求显式管理名单。`dmPolicy: "open"`、`"*"`、空的 `allowFrom` 和 `openclaw:approval-disabled` 只决定谁可以聊天。此前任何能触达 `dmPolicy: "open"` 机器人的人都能导出日志、关闭审批。
+- 向宿主声明的审批和命令授权改为真实结果，不再对所有人返回已授权。
+
+### 新增
+
+- 宿主 `commands.ownerAllowFrom` 中适用于本账户的条目（`"qqbot:<OpenID>"`、`"account:qqbot:<账户ID>:<OpenID>"`、不带前缀的 `"<OpenID>"`）与 `allowFrom` 一样授予管理权限。
+
+### 变更
+
+- **破坏性变更：`allowlist` + 空名单拒绝所有人**（私聊和群），`pairing` + 空 `allowFrom` 进入配对流程。私聊不回消息时，把 OpenID 加入 `allowFrom`，或把 `dmPolicy` 设为 `"open"` / `"pairing"`。
+- 手动输入凭证时写入 `dmPolicy: "open"` + `openclaw:approval-disabled`，不再写 `allowFrom: ["*"]`；把自己的 OpenID 加入 `allowFrom` 后即可使用管理指令。
+- 名单匹配忽略大小写并剥离 `qqbot:` 前缀。
+
+### 修复
+
+- 审批按钮传出的 ID 被截断、决定取错。
+- 审批按钮和群消息模式开关在群聊里可以正常工作。
+
+---
+
 ## [2.0.4] - 2026-09-11
 
 ### 新增

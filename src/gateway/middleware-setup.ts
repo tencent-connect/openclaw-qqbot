@@ -46,7 +46,7 @@ export function setupMiddlewares(bot: QQBot, account: ResolvedQQBotAccount, opts
 
   // 3. 动态策略注入 — 每条消息注入 ctx.state.policy
   //    后续 dynamicAccessControl / mentionGate / historyBuffer 自动读取
-  bot.use(createPolicyInjector(account));
+  bot.use(createPolicyInjector(account, { getRuntime: opts.getRuntime }));
 
   // 4. 群历史缓冲 — 放在门控之前，确保所有消息（含未 @bot）都计入上下文
   //    limit 从 ctx.state.policy.group.historyLimit 读取，key 带 accountId 前缀隔离多账号

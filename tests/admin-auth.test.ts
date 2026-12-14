@@ -15,7 +15,11 @@ import assert from 'node:assert';
 import {
   APPROVALS_DISABLED_SENTINEL,
   isAdminAuthorized,
+  isAccountAdmin,
+  isPolicyAdmin,
+  resolveAccountAdminAllowFrom,
   resolveAdminAllowFrom,
+  resolveOwnerAdminEntries,
 } from '../src/auth/admin-allowlist.js';
 import {
   authorizeApprovalAction,
@@ -359,6 +363,132 @@ test('命名账户的默认值互不影响', () => {
   assert.strictEqual(qqbot.dmPolicy, 'allowlist');
   assert.deepStrictEqual(qqbot.accounts.bot2.allowFrom, [SENTINEL]);
   assert.strictEqual(qqbot.accounts.bot2.dmPolicy, 'open');
+});
+
+// ======================================================================
+//  7. 宿主 commands.ownerAllowFrom 作为管理名单
+// ======================================================================
+group('7. resolveOwnerAdminEntries');
+
+function ownerCfg(ownerAllowFrom: unknown): any {
+  return { commands: { ownerAllowFrom } };
+}
+
+test('qqbot:<OpenID> 适用于本通道所有账户', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`qqbot:${OWNER.toLowerCase()}`]), 'default'), [OWNER]);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`qqbot:${OWNER}`]), 'bot2'), [OWNER]);
+});
+
+test('account:qqbot:<账户>:<OpenID> 仅限指定账户', () => {
+  const cfg = ownerCfg([`account:qqbot:bot2:${OWNER}`]);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(cfg, 'bot2'), [OWNER]);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(cfg, 'default'), []);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(cfg, undefined), []);
+});
+
+test('account:qqbot:default:<OpenID> 对默认账户生效', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`account:qqbot:default:${OWNER}`]), 'default'), [OWNER]);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`account:qqbot:default:${OWNER}`]), undefined), [OWNER]);
+});
+
+test('其他通道的条目不适用', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`telegram:${OWNER}`, `account:telegram:default:${OWNER}`]), 'default'), []);
+});
+
+test('不带前缀的裸 ID 与宿主口径一致：对所有通道生效', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([OWNER.toLowerCase()]), 'default'), [OWNER]);
+});
+
+test('"*" 不是授权', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg(['*', `qqbot:*`, `account:qqbot:default:*`]), 'default'), []);
+});
+
+test('未配置 / 非数组 / 非法条目 → 空', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(undefined, 'default'), []);
+  assert.deepStrictEqual(resolveOwnerAdminEntries({}, 'default'), []);
+  assert.deepStrictEqual(resolveOwnerAdminEntries({ commands: { ownerAllowFrom: 'qqbot:x' } }, 'default'), []);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([null, '  ', 42, {}]), 'default'), ['42']);
+});
+
+test('去重并归一化', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`qqbot:${OWNER}`, OWNER, `account:qqbot:default:${OWNER}`]), 'default'), [OWNER]);
+});
+
+test('sentinel 与 "*" 的变体经 owner 条目也不构成授权', () => {
+  for (const entry of [`qqbot:${SENTINEL}`, SENTINEL, `account:qqbot:default:${SENTINEL}`, 'qqbot:*', 'qqbot: *', 'qqbot:**', 'qqbot: * ']) {
+    assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([entry]), 'default'), [], `entry=${JSON.stringify(entry)}`);
+  }
+  const cfg = ownerCfg([`qqbot:${SENTINEL}`]);
+  assert.strictEqual(isAccountAdmin(cfg, 'default', [], SENTINEL), false);
+  assert.deepStrictEqual(resolveAccountAdminAllowFrom(cfg, 'default', [SENTINEL, OTHER]), [OTHER]);
+});
+
+test('account 限定：账户名忽略大小写与空白；空账户不认', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`account:qqbot: BOT2 :${OWNER}`]), 'bot2'), [OWNER]);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`account:qqbot::${OWNER}`]), 'default'), []);
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`account:qqbot:default:${OWNER}`]), 'BOT2'), []);
+});
+
+test('旧写法 qqbot:user:<id> 与未知前缀不认', () => {
+  assert.deepStrictEqual(resolveOwnerAdminEntries(ownerCfg([`qqbot:user:${OWNER}`, `foo:${OWNER}`]), 'default'), []);
+});
+
+test('isAccountAdmin / resolveAccountAdminAllowFrom：owner 条目 ∪ 账户 allowFrom', () => {
+  const cfg = ownerCfg([`qqbot:${OWNER}`]);
+  assert.deepStrictEqual(resolveAccountAdminAllowFrom(cfg, 'default', [OTHER, SENTINEL]), [OWNER, OTHER]);
+  assert.strictEqual(isAdminAuthorized(resolveAccountAdminAllowFrom(cfg, 'default', undefined), OWNER), true);
+});
+
+test('isPolicyAdmin：policy.ownerAllowFrom 或 policy.allowFrom 命中任一即可', () => {
+  assert.strictEqual(isPolicyAdmin({ allowFrom: [SENTINEL], ownerAllowFrom: [OWNER] }, OWNER), true);
+  assert.strictEqual(isPolicyAdmin({ allowFrom: [OTHER], ownerAllowFrom: [OWNER] }, OTHER), true);
+  assert.strictEqual(isPolicyAdmin({ allowFrom: [OTHER], ownerAllowFrom: [OWNER] }, 'NOPE'), false);
+  assert.strictEqual(isPolicyAdmin({ ownerAllowFrom: ['*'] }, OWNER), false);
+  assert.strictEqual(isPolicyAdmin({ ownerAllowFrom: [SENTINEL] }, OWNER), false);
+  assert.strictEqual(isPolicyAdmin(undefined, OWNER), false);
+  assert.strictEqual(isPolicyAdmin({ allowFrom: [OWNER] }, undefined), false);
+});
+
+group('7b. 各鉴权点认 owner 条目');
+
+test('checkCommandAuth：allowFrom 仅 sentinel，但在宿主 owner 名单 → 放行', () => {
+  const ctx = {
+    state: { policy: { c2cMode: 'open', allowFrom: [SENTINEL], ownerAllowFrom: [OWNER] } },
+    message: { senderId: OWNER },
+  };
+  assert.strictEqual(checkCommandAuth(ctx as any), true);
+  assert.strictEqual(typeof checkCommandAuth({ ...ctx, message: { senderId: OTHER } } as any), 'string');
+});
+
+test('checkCommandAuth：宿主 owner 名单为 "*" 或空 → 仍拒绝', () => {
+  for (const ownerAllowFrom of ['a', [], ['*']]) {
+    const ctx = { state: { policy: { c2cMode: 'open', allowFrom: [SENTINEL], ownerAllowFrom } }, message: { senderId: OWNER } };
+    assert.strictEqual(typeof checkCommandAuth(ctx as any), 'string', `ownerAllowFrom=${JSON.stringify(ownerAllowFrom)}`);
+  }
+});
+
+test('宿主审批能力：allowFrom 仅 sentinel，owner 命中 → enabled 且可批', () => {
+  const cfg = { ...authCfg([SENTINEL]), commands: { ownerAllowFrom: [`qqbot:${OWNER}`] } };
+  assert.deepStrictEqual(availability(cfg), { kind: 'enabled' });
+  assert.strictEqual(authorize(cfg, 'default', OWNER).authorized, true);
+  assert.strictEqual(authorize(cfg, 'default', OTHER).authorized, false);
+  assert.strictEqual(authorize(cfg, 'bot2', OWNER).authorized, true, 'qqbot: 前缀对本通道全部账户生效');
+});
+
+test('宿主审批能力：owner 条目限定在别的账户 → 仍 disabled', () => {
+  const cfg = { ...authCfg([SENTINEL]), commands: { ownerAllowFrom: [`account:qqbot:bot2:${OWNER}`] } };
+  assert.deepStrictEqual(availability(cfg), { kind: 'disabled' });
+  assert.deepStrictEqual(availability(cfg, 'bot2'), { kind: 'enabled' });
+});
+
+test('派发时的命令授权声明认 owner 条目', () => {
+  let captured: any;
+  const adapters = { buildInboundContext: (params: any) => { captured = params; return params; } } as any;
+  const envelope = { senderId: OWNER, targetId: 'bot', messageId: 'm1', chatScope: 'direct' } as any;
+  const assembled = { rawBody: '/reset', systemPrompt: '' } as any;
+  buildCtxPayload({ assembled, envelope, route: { sessionKey: 's', accountId: 'default' }, msg: {} as any, adapters, ctx: { state: { policy: { allowFrom: [SENTINEL], ownerAllowFrom: [OWNER] } } } as any });
+  assert.strictEqual(captured.access.commands.authorized, true);
+  assert.strictEqual(captured.command.authorized, true);
 });
 
 // ======================================================================

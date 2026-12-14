@@ -9,7 +9,7 @@ import type { ResolvedQQBotAccount } from '../types.js';
 import type { AssembledBody } from './body-assembler.js';
 import type { OpenClawInboundMessage } from './envelope-builder.js';
 import type { RuntimeAdapters } from '../adapter/resolve.js';
-import { isAdminAuthorized } from '../auth/admin-allowlist.js';
+import { isPolicyAdmin } from '../auth/admin-allowlist.js';
 
 export interface CtxPayloadParams {
   assembled: AssembledBody;
@@ -24,10 +24,11 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
   const { assembled, envelope, route, msg, ctx, adapters } = params;
 
   const isSlashCommand = /^\//.test(assembled.rawBody ?? '');
-  // 命令授权声明必须是真实判定：仅 allowFrom 显式名单内的发送者才算已授权。
+  // 命令授权声明必须是真实判定：仅管理名单内的发送者才算已授权
+  // （宿主 commands.ownerAllowFrom 的适用条目，或 allowFrom 的显式名单）。
   // 到达这里的都是未被插件斜杠命令注册表匹配的命令，由宿主按该声明决定是否执行。
   const commandAuthorized = isSlashCommand
-    && isAdminAuthorized((ctx.state as any)?.policy?.allowFrom, envelope.senderId);
+    && isPolicyAdmin((ctx.state as any)?.policy, envelope.senderId);
   const convKind = envelope.chatScope === 'group' ? 'group' : 'direct';
   const peerId = convKind === 'group'
     ? (envelope.groupId ?? envelope.senderId)

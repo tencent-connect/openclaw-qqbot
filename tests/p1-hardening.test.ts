@@ -9,10 +9,11 @@
  */
 
 import assert from 'node:assert';
-import { APPROVALS_DISABLED_SENTINEL, isAdminAuthorized } from '../src/auth/admin-allowlist.js';
+import { APPROVALS_DISABLED_SENTINEL, isAdminAuthorized, isPolicyAdmin } from '../src/auth/admin-allowlist.js';
 import { dynamicAccessControl } from '../src/middleware/access-control.js';
 import { createPolicyInjector } from '../src/middleware/policy-injector.js';
-import { handleApprovalButton, handleConfigUpdate } from '../src/gateway/event-handlers.js';
+import { handleApprovalButton, handleConfigUpdate, handleInteraction } from '../src/gateway/event-handlers.js';
+import { registerApprovalHandler, unregisterApprovalHandler } from '../src/features/approval-handler.js';
 import type { ResolvedQQBotAccount } from '../src/types.js';
 
 let passed = 0;
@@ -243,14 +244,19 @@ function buttonEvent(operator?: string, buttonData = `approve:${APPROVAL_ID}:all
 
 interface ClickResult { acked: boolean; resolved?: string }
 
-async function click(evt: any, allowFrom: string[] | undefined): Promise<ClickResult> {
+async function click(evt: any, allowFrom: string[] | undefined, ownerEntries: string[] = []): Promise<ClickResult> {
   const result: ClickResult = { acked: false };
   await handleApprovalButton(evt, account(allowFrom), silentLogger, async () => { result.acked = true; }, async (id, decision) => {
     result.resolved = `${id}:${decision}`;
     return true;
-  });
+  }, ownerEntries);
   return result;
 }
+
+await run('allowFrom 仅 sentinel，但在宿主 owner 名单 → 执行；owner 名单为 "*" → 不执行', async () => {
+  assert.strictEqual((await click(buttonEvent(OWNER), [SENTINEL], [OWNER])).resolved, `${APPROVAL_ID}:allow-once`);
+  assert.strictEqual((await click(buttonEvent(OWNER), [SENTINEL], ['*'])).resolved, undefined);
+});
 
 await run('名单内操作者 → 执行决定，ID 与决定解析正确', async () => {
   const r = await click(buttonEvent(OWNER), [OWNER]);
@@ -330,7 +336,7 @@ interface ConfigUpdateResult { requireMention?: boolean; persisted: boolean; err
 async function configUpdate(
   operator: string | undefined,
   allowFrom: string[] | undefined,
-  opts: { requireMention?: string; persistFails?: boolean; extra?: Record<string, unknown>; noGroup?: boolean } = {},
+  opts: { requireMention?: string; persistFails?: boolean; extra?: Record<string, unknown>; noGroup?: boolean; ownerEntries?: string[] } = {},
 ): Promise<ConfigUpdateResult> {
   const errors: string[] = [];
   let mutator: ((cfg: any) => void) | undefined;
@@ -351,7 +357,7 @@ async function configUpdate(
   };
   if (opts.noGroup) delete evt.group_openid;
   if (operator) evt.group_member_openid = operator;
-  await handleConfigUpdate(evt, account(allowFrom), runtime as any, { ...silentLogger, error: (m: string) => { errors.push(m); } });
+  await handleConfigUpdate(evt, account(allowFrom), runtime as any, { ...silentLogger, error: (m: string) => { errors.push(m); } }, opts.ownerEntries);
   if (!mutator) return { persisted: false, errors: errors.length };
   const cfg: any = { channels: { qqbot: { groups: { [GROUP]: { requireMention: true, prompt: 'p' } } } } };
   mutator(cfg);
@@ -378,6 +384,80 @@ await run('群事件同时带 user_openid（名单内）与 group_member_openid�
 await run('事件不带群 ID → 不写配置', async () => {
   const r = await configUpdate(OWNER, [OWNER], { noGroup: true });
   assert.strictEqual(r.persisted, false);
+});
+
+await run('allowFrom 仅 sentinel，但在宿主 owner 名单 → 放行；owner 为 "*" → 拒绝', async () => {
+  assert.strictEqual((await configUpdate(OWNER, [SENTINEL], { ownerEntries: [OWNER] })).persisted, true);
+  assert.strictEqual((await configUpdate(OWNER, [SENTINEL], { ownerEntries: ['*'] })).persisted, false);
+});
+
+// ======================================================================
+//  4. policy-injector 注入宿主 owner 条目
+// ======================================================================
+group('4. policy-injector 注入宿主 owner 条目');
+
+await run('从当前配置的 commands.ownerAllowFrom 读取并注入', async () => {
+  const acc = { accountId: 'default', appId: '1', config: { allowFrom: [SENTINEL] } } as unknown as ResolvedQQBotAccount;
+  const runtime = { version: 'test', config: { current: () => ({ commands: { ownerAllowFrom: [`qqbot:${OWNER}`, `telegram:1`] } }) } };
+  const ctx = { message: { kind: 'c2c', senderId: OWNER }, state: {} } as any;
+  await createPolicyInjector(acc, { getRuntime: () => runtime })(ctx, async () => {});
+  assert.deepStrictEqual(ctx.state.policy.ownerAllowFrom, [OWNER]);
+  assert.strictEqual(isPolicyAdmin(ctx.state.policy, OWNER), true, 'owner 条目与账户 allowFrom 都要能命中');
+  assert.strictEqual(isPolicyAdmin(ctx.state.policy, OTHER), false);
+});
+
+await run('拿不到 runtime / 配置 → 不注入（不授予）', async () => {
+  const acc = { accountId: 'default', appId: '1', config: {} } as unknown as ResolvedQQBotAccount;
+  for (const getRuntime of [undefined, () => null, () => { throw new Error('not ready'); }]) {
+    const ctx = { message: { kind: 'c2c' }, state: {} } as any;
+    await createPolicyInjector(acc, { getRuntime })(ctx, async () => {});
+    assert.strictEqual(isPolicyAdmin(ctx.state.policy, OWNER), false);
+  }
+});
+
+await run('handleInteraction 的实际接线：allowFrom 仅 sentinel，owner 条目生效', async () => {
+  let mutator: ((cfg: any) => void) | undefined;
+  const runtime: any = {
+    version: 'test',
+    config: {
+      current: () => ({ commands: { ownerAllowFrom: [`qqbot:${OWNER}`] } }),
+      mutateConfigFile: async ({ mutate }: any) => { mutator = mutate; },
+    },
+  };
+  const acked: string[] = [];
+  const ack = async (id: string) => { acked.push(id); };
+  // 群配置回调：handleInteraction 自己从 runtime 配置读 owner 条目并传下去
+  await handleInteraction(
+    { id: 'e1', group_openid: GROUP, group_member_openid: OWNER, data: { type: 2002, resolved: { claw_cfg: { require_mention: 'always' } } } } as any,
+    account([SENTINEL]),
+    runtime,
+    silentLogger as any,
+    ack,
+  );
+  assert.strictEqual(mutator !== undefined, true, '名单内的 owner 应能写配置');
+  // 审批按钮：经已注册的 approval handler 执行
+  const decisions: string[] = [];
+  registerApprovalHandler('default', { resolveApproval: async (id: string, d: string) => { decisions.push(`${id}:${d}`); return true; } } as any);
+  try {
+    await handleInteraction(
+      { id: 'e2', user_openid: OWNER, data: { type: 1, resolved: { button_data: `approve:${APPROVAL_ID}:deny` } } } as any,
+      account([SENTINEL]),
+      runtime,
+      silentLogger as any,
+      ack,
+    );
+    await handleInteraction(
+      { id: 'e3', user_openid: OTHER, data: { type: 1, resolved: { button_data: `approve:${APPROVAL_ID}:deny` } } } as any,
+      account([SENTINEL]),
+      runtime,
+      silentLogger as any,
+      ack,
+    );
+  } finally {
+    unregisterApprovalHandler('default');
+  }
+  assert.deepStrictEqual(decisions, [`${APPROVAL_ID}:deny`], 'owner 执行一次，名单外用户被拒');
+  assert.deepStrictEqual(acked, ['e1', 'e2', 'e3']);
 });
 
 await run('名单外成员 → 拒绝，不写配置', async () => {
