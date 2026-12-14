@@ -2,6 +2,18 @@
 
 If you previously installed qqbot but are not familiar with `openclaw plugins` commands or npm operations, use the built-in scripts first.
 
+## Notes for 2.0.5
+
+2.0.5 is a security release with three behavior changes. Check your config before upgrading:
+
+1. **Admin commands and approvals require an admin list.** `dmPolicy: "open"`, `allowFrom: ["*"]` and an empty list no longer mean "everyone can run admin commands". Add your OpenID (see `/bot-me`) to `channels.qqbot` `allowFrom`, or to the host's `commands.ownerAllowFrom` (for example `"qqbot:<OpenID>"`). If you installed with manually entered credentials, you must do this after upgrading.
+2. **`allowlist` with an empty list denies everyone.** If `dmPolicy` is `"allowlist"` (or unset) and `allowFrom` is empty, the bot stops answering private chats after the upgrade. Fix: add entries to `allowFrom`, or set `dmPolicy` to `"open"` / `"pairing"`.
+3. **`allowFrom` matching changed.** It ignores case and strips the `qqbot:` prefix; a non-array list (for example a string) is rejected.
+
+Affected admin commands: `/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`.
+
+Restart the gateway after changing the config.
+
 ## Option 1: Recommended (Script-based upgrade)
 
 ### 1) Upgrade via npm package (easiest, choose either way)
