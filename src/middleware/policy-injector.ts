@@ -10,7 +10,7 @@
  */
 import type { Middleware } from '@tencent-connect/qqbot-nodejs';
 import type { ResolvedQQBotAccount } from '../types.js';
-import { resolveGroupConfigFromAccount } from '../config.js';
+import { DEFAULT_DM_POLICY, DEFAULT_GROUP_POLICY, resolveGroupConfigFromAccount } from '../config.js';
 
 /**
  * 创建 policy injector 中间件。
@@ -39,14 +39,18 @@ export function createPolicyInjector(account: ResolvedQQBotAccount): Middleware 
     const msg = ctx.message as any;
     const scope = msg.kind as 'c2c' | 'group' | 'dm' | 'channel';
 
+    // 访问控制：dmPolicy（c2c） / groupPolicy（group），兜底值与 access-control 共用 config.ts 的常量
+    const groupAllowFrom = account.config?.groupAllowFrom ?? [];
     const policy: Record<string, unknown> = {
       scope,
       accountId: account.accountId,
-      // 访问控制：dmPolicy（c2c） / groupPolicy（group），默认 allowlist
-      c2cMode: account.config?.dmPolicy ?? 'allowlist',
-      groupMode: account.config?.groupPolicy ?? 'allowlist',
+      c2cMode: account.config?.dmPolicy ?? DEFAULT_DM_POLICY,
+      // 未显式配 groupPolicy 时：配了群名单就按名单生效，没有名单才落到 open。
+      // 否则"只配 groupAllowFrom"的部署会在升级后丢失群白名单。
+      groupMode: account.config?.groupPolicy
+        ?? (groupAllowFrom.length > 0 ? 'allowlist' : DEFAULT_GROUP_POLICY),
       allowFrom: account.config?.allowFrom ?? [],
-      groupAllowFrom: account.config?.groupAllowFrom ?? [],
+      groupAllowFrom,
     };
 
     if (scope === 'group') {

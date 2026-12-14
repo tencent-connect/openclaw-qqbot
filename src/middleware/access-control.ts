@@ -6,6 +6,8 @@
  */
 import type { Middleware } from '@tencent-connect/qqbot-nodejs';
 import { getPairingApi } from '../adapter/pairing.js';
+import { DEFAULT_DM_POLICY, DEFAULT_GROUP_POLICY } from '../config.js';
+import { normalizeAllowFromEntry, WILDCARD_ALLOW_FROM_ENTRY } from '../auth/admin-allowlist.js';
 
 
 /**
@@ -14,8 +16,11 @@ import { getPairingApi } from '../adapter/pairing.js';
  * 决策优先级：
  *   1. disabled → 拒绝
  *   2. open → 放行
- *   3. allowlist → allowFrom 匹配（默认模式）
+ *   3. allowlist → allowFrom 匹配；名单为空 → 拒绝（与宿主 "allowlist + 空名单" 语义一致）
  *   4. pairing → allowFrom + pairing store，未配对发起挑战
+ *
+ * 通配 "*" 只放开聊天。名单匹配忽略大小写与 qqbot: 前缀，与管理名单的归一化一致。
+ * 策略兜底值取自 config.ts，与 policy-injector 对齐（群默认 open，私聊默认 allowlist）。
  */
 export function dynamicAccessControl(params: {
   accountId: string;
@@ -26,9 +31,10 @@ export function dynamicAccessControl(params: {
   return async (ctx, next) => {
     const p = ctx.state.policy as Record<string, unknown> | undefined;
     const isGroup = ctx.message.kind === 'group';
+    const listLabel = isGroup ? 'groupAllowFrom' : 'allowFrom';
     const mode: string = isGroup
-      ? (p?.groupMode as string) ?? 'open'
-      : (p?.c2cMode as string) ?? 'allowlist';
+      ? (p?.groupMode as string) ?? DEFAULT_GROUP_POLICY
+      : (p?.c2cMode as string) ?? DEFAULT_DM_POLICY;
 
     if (mode === 'disabled') {
       ctx.log?.info?.(`[access] blocked ${isGroup ? 'group' : 'c2c'} from ${ctx.message.senderId}: policy disabled`);
@@ -41,36 +47,52 @@ export function dynamicAccessControl(params: {
     }
 
     // allowlist / pairing：c2c 用 allowFrom，group 用 groupAllowFrom
-    const allowList = isGroup
-      ? ((p?.groupAllowFrom as string[]) ?? [])
-      : ((p?.allowFrom as string[]) ?? []);
-    if (!allowList.length || allowList.includes('*')) {
+    const source = isGroup ? p?.groupAllowFrom : p?.allowFrom;
+    const allowList = Array.isArray(source)
+      ? source
+        .filter((entry): entry is string | number => typeof entry === 'string' || typeof entry === 'number')
+        .map((entry) => normalizeAllowFromEntry(entry))
+        .filter((entry) => entry.length > 0)
+      : [];
+
+    if (mode === 'allowlist' && allowList.length === 0) {
+      ctx.log?.info?.(
+        `[access] blocked ${isGroup ? 'group' : 'c2c'} from ${ctx.message.senderId}: ${listLabel} is empty`,
+      );
+      ctx.stop('access:empty_allowlist');
+      return;
+    }
+
+    if (allowList.includes(WILDCARD_ALLOW_FROM_ENTRY)) {
       await next();
       return;
     }
 
-    const id = isGroup
-      ? (ctx.message.groupOpenid ?? '')
-      : (ctx.message.senderId as string);
-    if (allowList.includes(id)) {
+    const rawId = (isGroup ? ctx.message.groupOpenid : ctx.message.senderId) ?? '';
+    const id = normalizeAllowFromEntry(rawId);
+    if (id && allowList.includes(id)) {
       await next();
       return;
     }
 
-    // allowlist 未匹配 → pairing 模式尝试 pairing store（仅 c2c）
+    // allowlist 未匹配 → pairing 模式尝试 pairing store（仅 c2c）；没有发送者身份就无法配对
     if (mode === 'pairing' && !isGroup) {
+      if (!rawId) {
+        ctx.log?.info?.('[access] blocked c2c: pairing without sender id');
+        ctx.stop('access:missing_sender');
+        return;
+      }
       await checkPairingMode(ctx, next, {
         accountId,
         getRuntime,
-        senderId: ctx.message.senderId as string,
+        senderId: rawId,
       });
       return;
     }
 
     // 未匹配 → 拒绝
-    const listLabel = isGroup ? 'groupAllowFrom' : 'allowFrom';
     ctx.log?.info?.(
-      `[access] blocked ${isGroup ? 'group' : 'c2c'} from ${id}: not in ${listLabel}`,
+      `[access] blocked ${isGroup ? 'group' : 'c2c'} from ${rawId}: not in ${listLabel}`,
     );
     ctx.stop('access:not_allowlisted');
   };

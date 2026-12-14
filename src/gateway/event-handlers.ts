@@ -70,6 +70,9 @@ export async function handleMessage(
 const INTERACTION_QUERY  = 2001;
 const INTERACTION_UPDATE = 2002;
 
+/** 群消息模式开关的合法取值 */
+const REQUIRE_MENTION_VALUES = ['mention', 'always'] as const;
+
 export async function handleInteraction(
   event: InteractionEvent,
   account: ResolvedQQBotAccount,
@@ -97,7 +100,10 @@ export async function handleInteraction(
     return;
   }
 
-  await handleApproval(event, account, log, acknowledgeInteraction);
+  await handleApprovalButton(event, account, log, acknowledgeInteraction, (approvalId, decision) => {
+    const handler = getApprovalHandler(account.accountId);
+    return handler ? handler.resolveApproval(approvalId, decision) : Promise.resolve(false);
+  });
 }
 
 // ── Interaction 子处理 ──
@@ -128,7 +134,14 @@ async function handleConfigQuery(
   }
 }
 
-async function handleConfigUpdate(
+/**
+ * 群配置更新（QQ 客户端"消息模式"开关）。
+ *
+ * 只允许账户 allowFrom 显式名单内的操作者修改本群的 @ 门控；
+ * 拿不到操作者或不在名单内一律拒绝。拒绝后不写配置，
+ * handleInteraction 仍会按当前配置回应，客户端界面回到实际状态。
+ */
+export async function handleConfigUpdate(
   event: InteractionEvent,
   account: ResolvedQQBotAccount,
   runtime: PluginRuntime,
@@ -138,69 +151,95 @@ async function handleConfigUpdate(
   const update = resolved?.claw_cfg;
   const groupOpenid = (event as any).group_openid ?? '';
 
-  if (update?.require_mention !== undefined && groupOpenid) {
-    try {
-      await setGroupRequireMention(runtime, account.accountId, groupOpenid, update.require_mention === 'mention');
-      log.info(`interaction: group=${groupOpenid} requireMention=${update.require_mention}`);
-    } catch (err) {
-      log.error(`interaction update failed: ${err}`);
-    }
+  if (!(update?.require_mention !== undefined && groupOpenid)) return;
+  // 只接受客户端约定的两个取值，其余（含乱码）不落库
+  if (!REQUIRE_MENTION_VALUES.includes(update.require_mention)) return;
+
+  const operatorId = resolveOperatorId(event);
+
+  if (!isAccountAdmin(account, operatorId)) {
+    log.warn(`interaction update denied: group=${groupOpenid} operator=${operatorId ?? 'unknown'} requireMention=${update.require_mention}`);
+    return;
+  }
+
+  try {
+    await setGroupRequireMention(runtime, account.accountId, groupOpenid, update.require_mention === 'mention');
+    log.info(`interaction: group=${groupOpenid} operator=${operatorId} requireMention=${update.require_mention}`);
+  } catch (err) {
+    log.error(`interaction update failed: ${err}`);
   }
 }
 
-async function handleApproval(
+/** 审批决定的合法取值（按钮数据的最后一段） */
+const APPROVAL_DECISIONS = ['allow-once', 'allow-always', 'deny'] as const;
+type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+
+/** 执行审批决定，返回是否送达 gateway */
+export type ApprovalResolver = (approvalId: string, decision: ApprovalDecision) => Promise<boolean>;
+
+/** 审批按钮回调。操作者必须在账户 allowFrom 显式名单内。 */
+export async function handleApprovalButton(
   event: InteractionEvent,
   account: ResolvedQQBotAccount,
   log: PluginLogger,
   ack: (id: string) => Promise<void>,
+  resolve: ApprovalResolver,
 ): Promise<void> {
   try { await ack(event.id); } catch { /* ignore */ }
 
+  // 按钮数据为 approve:<approvalId>:<decision>，approvalId 自带冒号（exec:uuid / plugin:uuid），
+  // 因此决定取最后一段，ID 取中间全部；按 split(':') 的固定下标取会把 ID 截断
   const buttonData = event.data?.resolved?.button_data;
   if (!buttonData?.startsWith('approve:')) return;
 
-  // 身份授权校验：操作者需在 allowFrom 白名单中
+  const body = buttonData.slice('approve:'.length).split(':');
+  if (body.length < 2) return;
+
+  const decision = body[body.length - 1] as ApprovalDecision;
+  const approvalId = body.slice(0, -1).join(':');
+  if (!approvalId || !APPROVAL_DECISIONS.includes(decision)) return;
+
+  // 身份授权校验：操作者需在 allowFrom 显式名单中
   const operatorId = resolveOperatorId(event);
-  if (!isApprovalAuthorized(account, operatorId)) {
+  if (!isAccountAdmin(account, operatorId)) {
     log.warn(`[approval] unauthorized operator=${operatorId ?? 'unknown'} account=${account.accountId}`);
     return;
   }
 
-  const parts = buttonData.split(':');
-  if (parts.length < 3) return;
-
-  const handler = getApprovalHandler(account.accountId);
-  if (!handler) return;
-
-  const approvalId = parts[1];
-  const decision = parts[2] as 'allow-once' | 'allow-always' | 'deny';
-  try { await handler.resolveApproval(approvalId, decision); } catch (err) {
+  try {
+    await resolve(approvalId, decision);
+  } catch (err) {
     log.error(`interaction approve error: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
 const CHANNEL_VER = getPackageVersion();
 
-// ── 审批授权校验 ──
+// ── 授权校验 ──
 
 /**
  * 从交互事件中提取操作者身份标识。
- * QQ Bot 按钮回调事件中，操作者 openid 通常在 `user_openid` 或 `data.resolved.user_id` 字段。
+ * 按场景选主字段：群事件（带 group_openid）取 `group_member_openid`，单聊事件取 `user_openid`；
+ * 本场景主字段缺失时才尝试另一个，最后走旧字段 `data.resolved.user_id` / `user_openid` 与 `openid`。
+ * 主字段按场景定，是为了避免群事件里的 `user_openid` 遮蔽真正的群成员身份。
  */
 function resolveOperatorId(event: InteractionEvent): string | undefined {
   const evt = event as any;
-  return evt.user_openid
+  const primary = evt.group_openid
+    ? evt.group_member_openid ?? evt.user_openid
+    : evt.user_openid ?? evt.group_member_openid;
+  return primary
     ?? evt.data?.resolved?.user_id
     ?? evt.data?.resolved?.user_openid
     ?? evt.openid;
 }
 
 /**
- * 校验操作者是否有权限执行审批操作。
+ * 校验操作者是否为账户管理员（可执行管理命令、审批、修改群配置）。
  * 规则：操作者必须在 allowFrom 的显式名单中；空名单、通配 "*"、
  * 审批锁定 sentinel 都不构成授权（与斜杠命令鉴权同一口径）。
  */
-function isApprovalAuthorized(account: ResolvedQQBotAccount, operatorId?: string): boolean {
+function isAccountAdmin(account: ResolvedQQBotAccount, operatorId?: string): boolean {
   return isAdminAuthorized(account.config?.allowFrom, operatorId);
 }
 

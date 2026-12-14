@@ -77,7 +77,13 @@ interface QQBotChannelConfig extends QQBotAccountConfig {
 
 // ============ 群消息策略 ============
 
-const DEFAULT_GROUP_POLICY: GroupPolicy = "open";
+/**
+ * 策略未配置时的兜底值。policy-injector 与 access-control 必须共用这里的值：
+ * allowlist + 空名单现在是拒绝，两边兜底不一致会让默认行为随读取位置变化。
+ * 群默认保持 open；私聊默认与宿主一致。
+ */
+export const DEFAULT_GROUP_POLICY: GroupPolicy = "open";
+export const DEFAULT_DM_POLICY: NonNullable<QQBotAccountConfig["dmPolicy"]> = "allowlist";
 
 /** 群历史缓存条数默认值 */
 const DEFAULT_GROUP_HISTORY_LIMIT = 20;
