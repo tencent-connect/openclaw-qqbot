@@ -22,10 +22,12 @@
 - 手动输入凭证时写入 `dmPolicy: "open"` + `openclaw:approval-disabled`，不再写 `allowFrom: ["*"]`；把自己的 OpenID 加入 `allowFrom` 后即可使用管理指令。
 - 名单匹配忽略大小写并剥离 `qqbot:` 前缀。
 - **`@tencent-connect/qqbot-nodejs` 升级到 1.1.0**，需要 Node.js 20 及以上版本。
+- 插件改为直接告知宿主 `message` 工具可以 `send`，不再依赖宿主的兜底判断；账号已启用且已配置凭证时才声明。
 
 ### 修复
 
 - 插件收到 `SIGINT` / `SIGTERM` 时直接退出进程，宿主关停时的清理被打断。现在信号交由宿主处理。
+- `qqbot_platform_api` 工具的 `body` 在严格模式的模型服务上可能被清空，现在可以传任意 JSON 对象。
 - 审批按钮传出的 ID 被截断、决定取错。
 - 审批按钮和群消息模式开关在群聊里可以正常工作。
 - WebSocket 断开后账户仍显示为已连接；现在会如实上报断线并自动恢复。

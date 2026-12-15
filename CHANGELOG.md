@@ -22,10 +22,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Manual credential setup writes `dmPolicy: "open"` + `openclaw:approval-disabled` instead of `allowFrom: ["*"]`; add your OpenID to `allowFrom` to use admin commands.
 - Allowlist matching ignores case and strips the `qqbot:` prefix.
 - **`@tencent-connect/qqbot-nodejs` upgraded to 1.1.0**; Node.js 20 or later is now required.
+- The plugin now tells the host directly that the `message` tool can `send`, instead of relying on a host fallback. The tool is declared only for an enabled account that has credentials.
 
 ### Fixed
 
 - The plugin exited the process itself on `SIGINT` / `SIGTERM` and cut off the host's cleanup on shutdown. It now leaves signals to the host.
+- The `qqbot_platform_api` tool's `body` could be emptied on model providers that use strict schemas. It now accepts any JSON object.
 - Approval buttons sent a truncated id and the wrong decision.
 - Approval buttons and the group config toggle now work in group chats.
 - An account kept showing as connected after the WebSocket dropped; it now reports the disconnect and recovers on its own.

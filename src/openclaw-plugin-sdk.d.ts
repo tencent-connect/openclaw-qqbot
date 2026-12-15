@@ -443,6 +443,15 @@ declare module "openclaw/plugin-sdk" {
     [key: string]: unknown;
   }
 
+  /** message 工具的动作声明（仅覆盖当前项目用到的字段） */
+  export interface ChannelMessageActionsAdapter {
+    /** 告知宿主 message 工具在本通道可用的动作；没有可用账号时返回 null */
+    describeMessageTool: (params: { cfg: OpenClawConfig; accountId?: string | null }) =>
+      | { actions: string[]; capabilities?: string[] }
+      | null;
+    [key: string]: unknown;
+  }
+
   /**
    * 频道插件接口（泛型）
    */
@@ -457,14 +466,14 @@ declare module "openclaw/plugin-sdk" {
     capabilities?: ChannelPluginCapabilities;
     /** 重载配置 */
     reload?: { configPrefixes?: string[] };
-    /** Onboarding 适配器 */
-    onboarding?: ChannelOnboardingAdapter;
     /** 配置方法 */
     config?: ChannelPluginConfig<TAccount>;
     /** Setup 方法 */
     setup?: ChannelPluginSetup;
     /** Messaging 配置 */
     messaging?: ChannelPluginMessaging;
+    /** message 工具的动作声明 */
+    actions?: ChannelMessageActionsAdapter;
     /** Outbound 配置 */
     outbound?: ChannelPluginOutbound;
     /** Gateway 配置 */

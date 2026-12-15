@@ -5,7 +5,7 @@ import { getRequestAccountId } from '../request-context.js';
 
 // ========== JSON Schema ==========
 
-const PlatformApiSchema = {
+export const PlatformApiSchema = {
   type: 'object',
   properties: {
     method: {
@@ -24,8 +24,10 @@ const PlatformApiSchema = {
     body: {
       type: 'object',
       description:
-        '请求体（JSON），用于 POST/PUT/PATCH 请求。' +
+        '请求体（JSON），用于 POST/PUT/PATCH 请求，键和值可以是任意 JSON 内容。' +
         'GET/DELETE 请求不需要此参数。',
+      // 不声明则宿主会在严格模式的模型服务上把它收窄成空对象
+      additionalProperties: true,
     },
     query: {
       type: 'object',
