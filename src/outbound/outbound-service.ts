@@ -58,7 +58,8 @@ export async function sendText(params: {
   to: string;
   text: string;
   accountId?: string;
-  replyToId?: string;
+  /** 被动回复的 msg_id；null 表示明确不带 */
+  replyToId?: string | null;
   account: ResolvedQQBotAccount;
 }): Promise<SendResult> {
   const gw = getOrCreateGateway(params.account);
@@ -84,7 +85,8 @@ export async function sendMedia(params: {
   mediaUrl: string;
   mediaKind?: MediaKind;
   accountId?: string;
-  replyToId?: string;
+  /** 被动回复的 msg_id；null 表示明确不带 */
+  replyToId?: string | null;
   account: ResolvedQQBotAccount;
 }): Promise<SendResult> {
   const gw = getOrCreateGateway(params.account);

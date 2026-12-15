@@ -114,6 +114,25 @@ await test('a message inside the window is answered with msg_id', async () => {
   assert.deepEqual(calls, [{ text: 'hi', msgId: 'm-new' }]);
 });
 
+await test('replyToId null sends without msg_id even when the conversation has a recent inbound message', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.parse('2026-12-15T10:59:00+08:00'));
+  const calls = installGateway([{ id: 'sent' }]);
+  noteInboundMessage('acc', 'm-new', '2026-12-15T10:00:00+08:00', 'c2c', 'u1');
+  await sendText({ to: 'c2c:u1', text: 'hi', account: ACCOUNT, replyToId: null });
+  assert.deepEqual(calls, [{ text: 'hi', msgId: null }]);
+});
+
+await test('an expired message id is not reused by a later send', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.parse('2026-12-15T11:00:00+08:00'));
+  const calls = installGateway([{ id: 'a' }, { id: 'b' }]);
+  noteInboundMessage('acc', 'm-old', '2026-12-15T09:59:00+08:00', 'c2c', 'u1');
+  await sendText({ to: 'c2c:u1', text: 'one', account: ACCOUNT, replyToId: 'm-old' });
+  await sendText({ to: 'c2c:u1', text: 'two', account: ACCOUNT, replyToId: 'm-old' });
+  assert.deepEqual(calls.map((c) => c.msgId), [null, null]);
+});
+
 await test('an unparsable inbound timestamp starts the window at arrival', async () => {
   vi.useFakeTimers();
   at(61);

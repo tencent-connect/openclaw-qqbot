@@ -4,7 +4,7 @@
  * 运行方式: npm test
  */
 import assert from 'node:assert/strict';
-import { beforeEach, it as test, vi } from 'vitest';
+import { afterEach, beforeEach, it as test, vi } from 'vitest';
 
 const { concurrencyGuard, getAdapters } = vi.hoisted(() => ({
   concurrencyGuard: vi.fn(),
@@ -28,19 +28,29 @@ vi.mock('../src/features/history-store.js', () => ({
   historyGroupKey: () => 'group-key',
 }));
 
-import { isStopCommand, mergeBufferedContexts, setupMiddlewares, usesHostQueue } from '../src/gateway/middleware-setup.js';
+import { isStopCommand, mergeBufferedContexts, processingDeadline, setupMiddlewares, usesHostQueue } from '../src/gateway/middleware-setup.js';
 
 const ACCOUNT = { accountId: 'acc', config: {} } as never;
+const accountWithTimeout = (ms: number): never => ({ accountId: 'acc', config: {}, processingTimeoutMs: ms }) as never;
 
-function setup(): { used: unknown[] } {
+function setup(account: unknown = ACCOUNT): { used: unknown[] } {
   const used: unknown[] = [];
-  setupMiddlewares({ use: (mw: unknown) => used.push(mw) } as never, ACCOUNT, { getRuntime: () => ({}) });
+  setupMiddlewares({ use: (mw: unknown) => used.push(mw) } as never, account as never, { getRuntime: () => ({}) });
   return { used };
+}
+
+function mountedDeadlines(used: unknown[]): Array<(ctx: unknown, next: () => Promise<void>) => Promise<void>> {
+  return used.filter((mw): mw is (ctx: unknown, next: () => Promise<void>) => Promise<void> =>
+    typeof mw === 'function' && mw.name === 'processingDeadline');
 }
 
 beforeEach(() => {
   concurrencyGuard.mockReset();
   getAdapters.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 console.log('\n=== queue ownership ===');
@@ -63,6 +73,63 @@ await test('the merge guard is kept for hosts without the queue entry point', ()
   const options = concurrencyGuard.mock.calls[0]?.[0] as { strategy: string; urgentPredicate: (ctx: unknown) => boolean };
   assert.equal(options.strategy, 'merge');
   assert.equal(options.urgentPredicate({ message: { content: '/stop' } }), true);
+});
+
+console.log('\n=== processing deadline ===');
+
+const HOST_QUEUE = { dispatchReplyFromConfig: async () => ({}) };
+
+await test('a per-request deadline is mounted on the host-queue path only when processingTimeoutMs is set', () => {
+  getAdapters.mockReturnValue(HOST_QUEUE);
+  assert.equal(mountedDeadlines(setup(accountWithTimeout(50_000)).used).length, 1);
+  assert.equal(mountedDeadlines(setup(accountWithTimeout(0)).used).length, 0);
+  assert.equal(mountedDeadlines(setup(ACCOUNT).used).length, 0);
+  getAdapters.mockReturnValue({ dispatchReplyFromConfig: null });
+  assert.equal(mountedDeadlines(setup(accountWithTimeout(50_000)).used).length, 0);
+});
+
+function deadlineCtx(): { ctx: { log: { warn: (message: string) => void }; message: { messageId: string } }; reasons: string[]; warnings: string[] } {
+  const reasons: string[] = [];
+  const warnings: string[] = [];
+  const ctx = {
+    message: { messageId: 'm1' },
+    log: { warn: (message: string) => warnings.push(message) },
+    abort(reason?: string) { reasons.push(reason ?? ''); },
+  };
+  return { ctx, reasons, warnings };
+}
+
+await test('the deadline aborts the request when processing runs past processingTimeoutMs', async () => {
+  vi.useFakeTimers();
+  const { ctx, reasons, warnings } = deadlineCtx();
+  let finish: () => void = () => {};
+  const running = processingDeadline(1_000)(
+    ctx as never,
+    () => new Promise<void>((resolve) => { finish = resolve; }),
+  );
+  await vi.advanceTimersByTimeAsync(999);
+  assert.deepEqual(reasons, []);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(reasons, ['concurrency:processing-timeout']);
+  assert.deepEqual(warnings, ['processing exceeded 1000ms, aborting msgId=m1']);
+  finish();
+  await running;
+});
+
+await test('the deadline is cleared once processing settles', async () => {
+  vi.useFakeTimers();
+  const { ctx, reasons } = deadlineCtx();
+  await processingDeadline(1_000)(ctx as never, async () => {});
+  await vi.advanceTimersByTimeAsync(5_000);
+  assert.deepEqual(reasons, []);
+});
+
+await test('the deadline is cleared when processing throws', async () => {
+  vi.useFakeTimers();
+  const { ctx, reasons } = deadlineCtx();
+  await assert.rejects(async () => processingDeadline(1_000)(ctx as never, async () => { throw new Error('boom'); }), /boom/);
+  await vi.advanceTimersByTimeAsync(5_000);
+  assert.deepEqual(reasons, []);
 });
 
 type TestCtx = {

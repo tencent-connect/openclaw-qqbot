@@ -5,7 +5,7 @@
  * 中间件负责过滤和上下文富化；concurrencyGuard 负责串行+合并，
  * 合并后的消息继续走完剩余中间件链，最终统一由 bot.on("message") 处理转发。
  */
-import type { QQBot, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
+import type { Middleware, QQBot, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import {
   messageFilter,
   contentSanitizer,
@@ -73,6 +73,27 @@ export function mergeBufferedContexts(buffered: MiddlewareContext[]): Middleware
   return last;
 }
 
+/** setTimeout 的最大延时，超过后 Node 会按 1 毫秒处理 */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/**
+ * 宿主排队时的处理超时：单条消息处理超过 maxProcessingMs 就中止这条请求
+ * （宿主通过 ctx.signal 取消正在执行的回合）。处理结束或出错时取消计时。
+ */
+export function processingDeadline(maxProcessingMs: number): Middleware {
+  return async function processingDeadline(ctx, next) {
+    const timer = setTimeout(() => {
+      ctx.log?.warn?.(`processing exceeded ${maxProcessingMs}ms, aborting msgId=${ctx.message.messageId}`);
+      ctx.abort('concurrency:processing-timeout');
+    }, Math.min(maxProcessingMs, MAX_TIMER_DELAY_MS));
+    try {
+      await next();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /**
  * 为 QQBot 实例编排完整的中间件链
  */
@@ -130,6 +151,7 @@ export function setupMiddlewares(bot: QQBot, account: ResolvedQQBotAccount, opts
   //       （typingIndicator/quoteRef/attachmentProcessor/... 直到 bot.on("message")）
   //     - 合并时清除 assembledBody 让 dispatch.ts 用合并后 content 重建
   //     - 超时后 abort 处理链（取消 LLM 调用），释放锁并排空缓冲
+  //     宿主排队时没有并发锁，处理超时改为按请求计时
   if (!usesHostQueue(getAdapters(opts.getRuntime()))) {
     bot.use(concurrencyGuard({
       strategy: 'merge',
@@ -138,6 +160,8 @@ export function setupMiddlewares(bot: QQBot, account: ResolvedQQBotAccount, opts
       urgentPredicate: isStopCommand,
       onMerge: mergeBufferedContexts,
     }));
+  } else if (account.processingTimeoutMs > 0) {
+    bot.use(processingDeadline(account.processingTimeoutMs));
   }
 
   // 11. C2C 输入状态指示器

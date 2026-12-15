@@ -71,11 +71,12 @@ export async function deliverDispatchPayload(
     }
     const media = await forwardMediaUrls(payload, state);
     if (!text) return notVisibleIfAllMediaFailed(media);
-    // 草稿已经在展示这段文本（或已把它补进草稿），不重复发
+    // 草稿已经在展示这段文本（或已把它补进草稿），不重复发；文字已可见，图片失败不改变可见结果
     if (stream && await stream.absorbBlock(text)) return;
     if (state.deliveredTexts.has(text)) return;
     const outcome = await sendReply({ text }, info, state.ctx);
-    if (isNotVisible(outcome)) return outcome;
+    // 文字没发出去但图片已经发出时，用户已经看到回复
+    if (isNotVisible(outcome)) return media.sent > 0 ? undefined : outcome;
     state.deliveredTexts.add(text);
     stream?.noteShownText(text);
     return;

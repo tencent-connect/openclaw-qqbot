@@ -133,9 +133,8 @@ export class ReplyLimiter {
       fallbackReason,
     });
 
-    // 窗口过后记录随之作废
+    // 窗口过后的记录保留到被淘汰，之后对这条消息的检查结果仍然是过期
     if (now - tracked.firstSeenAt > this.ttlMs) {
-      this.messages.delete(messageId);
       return refused('expired');
     }
 

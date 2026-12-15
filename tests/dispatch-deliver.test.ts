@@ -269,6 +269,41 @@ await test('kind=block reports visibleReplySent=false when the send fails and al
   assert.equal(replies.length, 2);
 });
 
+await test('kind=block stays visible when its text was already sent and all new media fail', async () => {
+  const { state } = createState();
+  state.ctx.sendMedia = async () => ({ error: 'http 400' });
+  await deliverDispatchPayload({ text: 'see image' }, { kind: 'block' }, state);
+  const outcome = await deliverDispatchPayload(
+    { text: 'see image', mediaUrl: 'https://cdn/a.png' },
+    { kind: 'block' },
+    state,
+  );
+  assert.equal(outcome, undefined);
+});
+
+await test('kind=block stays visible when the draft shows the text and all new media fail', async () => {
+  const stream = createStreamOwner({ async absorbBlock() { return true; } });
+  const { state } = createState({ streamingController: stream });
+  state.ctx.sendMedia = async () => ({ error: 'http 400' });
+  const outcome = await deliverDispatchPayload(
+    { text: 'shown', mediaUrl: 'https://cdn/a.png' },
+    { kind: 'block' },
+    state,
+  );
+  assert.equal(outcome, undefined);
+});
+
+await test('kind=block stays visible when the text fails but its media was sent', async () => {
+  const { state } = createState({ deliverReply: async () => ({ visibleReplySent: false }) });
+  const outcome = await deliverDispatchPayload(
+    { text: 'see image', mediaUrl: 'https://cdn/a.png' },
+    { kind: 'block' },
+    state,
+  );
+  assert.equal(outcome, undefined);
+  assert.equal(state.deliveredTexts.has('see image'), false);
+});
+
 await test('kind=final reports visibleReplySent=false when the send fails and keeps media retryable', async () => {
   const { state, replies } = createState({
     deliverReply: async (payload, info) => {

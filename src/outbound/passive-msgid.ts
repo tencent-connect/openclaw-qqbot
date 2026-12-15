@@ -82,8 +82,9 @@ function resolvePassiveMsgIdForTarget(accountId: string, scope: string, targetId
 
 /**
  * 发送前决定这一次带哪个 msg_id，是唯一的决定点。
- * 优先用调用方指定的；没有指定、或指定的已不能用时，取该会话最近一条入站消息。
- * 返回 undefined 表示这一次不带 msg_id（主动消息）。
+ * 优先用调用方指定的；没有指定的取该会话最近一条入站消息，
+ * 指定的已不能用时同样改为借用。
+ * 返回 undefined 表示这一次不带 msg_id（主动消息）；replyToId 为 null 表示明确不带。
  */
 export function pickPassiveMsgId(
   accountId: string,
@@ -91,7 +92,8 @@ export function pickPassiveMsgId(
   scope: string,
   targetId: string,
 ): string | undefined {
-  return resolvePassiveMsgId(accountId, replyToId ?? undefined)
+  if (replyToId === null) return undefined;
+  return resolvePassiveMsgId(accountId, replyToId)
     ?? resolvePassiveMsgIdForTarget(accountId, scope, targetId);
 }
 

@@ -56,6 +56,16 @@ await test('later replies do not extend the window', () => {
   assert.equal(limiter.checkLimit('m1').fallbackReason, 'expired');
 });
 
+await test('an expired message stays expired on later checks', () => {
+  vi.useFakeTimers();
+  at(0);
+  const limiter = new ReplyLimiter();
+  limiter.record('m1');
+  at(61);
+  assert.equal(limiter.checkLimit('m1').fallbackReason, 'expired');
+  assert.equal(limiter.checkLimit('m1').fallbackReason, 'expired');
+});
+
 console.log('\n=== limit ===');
 
 await test('the per-message reply limit still applies inside the window', () => {
