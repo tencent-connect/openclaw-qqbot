@@ -18,6 +18,12 @@ export interface RuntimeAdapters {
   inboundRun: ((params: any) => Promise<any>) | null;
   /** 回复分发（带 block buffer） */
   dispatchReply: ((params: any) => Promise<any>) | null;
+  /**
+   * 宿主的会话队列入口（宿主 v2026.10.10 起）。
+   * 传给 dispatchReply 后，回合执行中收到的新消息由宿主排队，/steer 由此生效。
+   * 低版本宿主没有该接口，此时为 null，插件继续用并发锁合并消息。
+   */
+  dispatchReplyFromConfig: ((params: any) => Promise<any>) | null;
   /** Agent 路由解析 */
   resolveAgentRoute: ((params: any) => any) | null;
   /** 构建入站上下文（自动适配 inbound.buildContext / reply.finalizeInboundContext） */
@@ -116,6 +122,10 @@ export function resolveRuntimeAdapters(
 
   const dispatchReply = probeFunction(rt, [
     ['channel', 'reply', 'dispatchReplyWithBufferedBlockDispatcher'],
+  ]);
+
+  const dispatchReplyFromConfig = probeFunction(rt, [
+    ['channel', 'reply', 'dispatchReplyFromConfig'],  // 宿主 v2026.10.10 起
   ]);
 
   const resolveAgentRoute = probeFunction(rt, [
@@ -224,6 +234,7 @@ export function resolveRuntimeAdapters(
   const resolved = [
     inboundRun && 'inboundRun',
     dispatchReply && 'dispatchReply',
+    dispatchReplyFromConfig && 'dispatchReplyFromConfig(hostQueue)',
     resolveAgentRoute && 'resolveAgentRoute',
     buildInboundContext && 'buildInboundContext',
     resolveStorePath && 'resolveStorePath',
@@ -242,6 +253,7 @@ export function resolveRuntimeAdapters(
   return {
     inboundRun,
     dispatchReply,
+    dispatchReplyFromConfig,
     resolveAgentRoute,
     buildInboundContext,
     resolveStorePath,

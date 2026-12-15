@@ -10,7 +10,6 @@ import { formatLogTextPreview } from '../src/utils/log-text-preview.js';
 import type { StreamSettlement } from '../src/outbound/streaming-controller.js';
 import {
   deliverDispatchPayload,
-  deliverDispatchPayloadSafe,
   filterDeliveredMedia,
   type DispatchDeliverState,
   type StreamTextOwner,
@@ -249,6 +248,55 @@ await test('kind=final after a block still forwards only new media', async () =>
   assert.deepEqual(replies[1]?.payload.mediaUrls, ['https://cdn/b.png']);
 });
 
+console.log('\n=== delivery outcome ===');
+
+await test('successful delivery reports nothing so the host keeps counting it as delivered', async () => {
+  const { state } = createState();
+  assert.equal(await deliverDispatchPayload({ text: 'ok' }, { kind: 'final' }, state), undefined);
+});
+
+await test('kind=block reports visibleReplySent=false when the send fails and allows a retry', async () => {
+  const { state, replies } = createState({
+    deliverReply: async (payload, info) => {
+      replies.push({ payload, kind: info?.kind });
+      return { visibleReplySent: false };
+    },
+  });
+  const outcome = await deliverDispatchPayload({ text: 'retry me' }, { kind: 'block' }, state);
+  assert.deepEqual(outcome, { visibleReplySent: false });
+  assert.equal(state.deliveredTexts.has('retry me'), false);
+  await deliverDispatchPayload({ text: 'retry me' }, { kind: 'block' }, state);
+  assert.equal(replies.length, 2);
+});
+
+await test('kind=final reports visibleReplySent=false when the send fails and keeps media retryable', async () => {
+  const { state, replies } = createState({
+    deliverReply: async (payload, info) => {
+      replies.push({ payload, kind: info?.kind });
+      return { visibleReplySent: false };
+    },
+  });
+  const outcome = await deliverDispatchPayload(
+    { text: 'answer', mediaUrl: 'https://cdn/a.png' },
+    { kind: 'final' },
+    state,
+  );
+  assert.deepEqual(outcome, { visibleReplySent: false });
+  assert.equal(state.deliveredTexts.has('answer'), false);
+  assert.equal(state.deliveredMediaUrls.has('https://cdn/a.png'), false);
+});
+
+await test('kind=block voice payload reports the outcome of deliverReply', async () => {
+  const { state } = createState({ deliverReply: async () => ({ visibleReplySent: false }) });
+  const outcome = await deliverDispatchPayload(
+    { text: 'hello', audioAsVoice: true },
+    { kind: 'block' },
+    state,
+  );
+  assert.deepEqual(outcome, { visibleReplySent: false });
+  assert.equal(state.deliveredTexts.has('hello'), false);
+});
+
 console.log('\n=== helpers ===');
 
 await test('formatLogTextPreview shows delivered text and clips long payloads', () => {
@@ -270,16 +318,6 @@ await test('filterDeliveredMedia drops already forwarded urls', () => {
   assert.deepEqual(filtered.mediaUrls, ['https://cdn/b.png']);
 });
 
-await test('deliverDispatchPayloadSafe swallows deliver errors', async () => {
-  const { state, logLines } = createState({
-    deliverReply: async () => {
-      throw new Error('qq timeout');
-    },
-  });
-  await deliverDispatchPayloadSafe({ text: 'boom' }, { kind: 'final' }, state);
-  assert.ok(logLines.some((line) => line.includes('deliver error: qq timeout')));
-});
-
 await test('media forward failure is logged and does not throw', async () => {
   const { state, logLines } = createState();
   state.ctx.sendMedia = async () => {
@@ -292,4 +330,36 @@ await test('media forward failure is logged and does not throw', async () => {
   );
   assert.ok(logLines.some((line) => line.includes('media forward failed: upload failed')));
   assert.equal(state.deliveredMediaUrls.has('https://cdn/a.png'), false);
+});
+
+await test('a media forward that returns an error is logged, not recorded, and reported for kind=tool', async () => {
+  const { state, logLines } = createState();
+  state.ctx.sendMedia = async () => ({ error: 'http 400' });
+  const outcome = await deliverDispatchPayload(
+    { mediaUrl: 'https://cdn/a.png' },
+    { kind: 'tool' },
+    state,
+  );
+  assert.deepEqual(outcome, { visibleReplySent: false });
+  assert.ok(logLines.some((line) => line.includes('media forward failed: http 400')));
+  assert.equal(state.deliveredMediaUrls.has('https://cdn/a.png'), false);
+});
+
+await test('a tool payload whose media was already forwarded is not reported as a failure', async () => {
+  const { state } = createState();
+  await deliverDispatchPayload({ mediaUrl: 'https://cdn/a.png' }, { kind: 'tool' }, state);
+  const outcome = await deliverDispatchPayload({ mediaUrl: 'https://cdn/a.png' }, { kind: 'tool' }, state);
+  assert.equal(outcome, undefined);
+});
+
+await test('a failed media forward stays visible when the accompanying text is sent', async () => {
+  const { state } = createState();
+  state.ctx.sendMedia = async () => ({ error: 'http 400' });
+  const outcome = await deliverDispatchPayload(
+    { text: 'see image', mediaUrl: 'https://cdn/a.png' },
+    { kind: 'block' },
+    state,
+  );
+  assert.equal(outcome, undefined);
+  assert.ok(state.deliveredTexts.has('see image'));
 });

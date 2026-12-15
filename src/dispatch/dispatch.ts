@@ -23,7 +23,6 @@ import { clearGroupHistory } from '../features/history-store.js';
 import { createQqbotReplyOptions } from './reply-options.js';
 import {
   deliverDispatchPayload,
-  deliverDispatchPayloadSafe,
   type DispatchDeliverState,
 } from './dispatch-deliver.js';
 
@@ -75,7 +74,7 @@ export async function dispatchToOpenClaw(
   const debounceConfig = account.config?.deliverDebounce;
   const debouncer = debounceConfig?.enabled !== false
     ? new DeliverDebouncer(debounceConfig, (targetId, mergedText) =>
-        sendText({ to: targetId, text: mergedText, accountId: account.accountId, replyToId: envelope.messageId, account }).then(() => {}),
+        sendText({ to: targetId, text: mergedText, accountId: account.accountId, replyToId: envelope.messageId, account }),
       )
     : undefined;
 
@@ -91,6 +90,8 @@ export async function dispatchToOpenClaw(
       to,
       source,
       text: opts?.text ?? '',
+      // 语音回复的来源是 base64，无法从路径推断类型，必须由调用方指明
+      mediaKind: opts?.mediaKind,
       replyToId: envelope.messageId,
       accountId: account.accountId,
       agentId: route.agentId,
@@ -136,6 +137,12 @@ export async function dispatchToOpenClaw(
     deliverReply,
   };
 
+  // 宿主支持会话队列时，回合执行中收到的后续消息由宿主排队，/steer 由此生效。
+  // 排队消息的回复经正在执行的回合发出，msg_id 和回复次数都记在回合起始的那条消息上。
+  const hostQueue = adapters.dispatchReplyFromConfig
+    ? { dispatchReplyFromConfig: adapters.dispatchReplyFromConfig }
+    : {};
+
   if (!adapters.inboundRun) {
     if (adapters.recordInboundSession) {
       try {
@@ -149,6 +156,7 @@ export async function dispatchToOpenClaw(
     await adapters.dispatchReply!({
       ctx: ctxPayload,
       cfg,
+      ...hostQueue,
       dispatcherOptions: {
         deliver: (payload: DeliverPayload, info?: DeliverInfo) =>
           deliverDispatchPayload(payload, info, deliverState),
@@ -190,9 +198,10 @@ export async function dispatchToOpenClaw(
             return adapters.dispatchReply!({
               ctx: ctxPayload,
               cfg,
+              ...hostQueue,
               dispatcherOptions: {
                 deliver: (payload: DeliverPayload, info?: DeliverInfo) =>
-                  deliverDispatchPayloadSafe(payload, info, deliverState),
+                  deliverDispatchPayload(payload, info, deliverState),
               },
               replyOptions,
             });

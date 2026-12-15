@@ -34,6 +34,14 @@ export interface DeliverInfo {
   kind: string;
 }
 
+/**
+ * 回复投递结果，由宿主据此判断用户是否看到回复。
+ * 不返回时宿主按“已投递”处理；visibleReplySent=false 时宿主会走未送达的补发逻辑。
+ */
+export interface DeliverOutcome {
+  visibleReplySent: boolean;
+}
+
 export interface DeliverContext {
   qualifiedTarget: string;
   accountId: string;
@@ -92,7 +100,7 @@ export async function deliverReply(
   payload: DeliverPayload,
   _info: DeliverInfo | undefined,
   ctx: DeliverContext,
-): Promise<void> {
+): Promise<DeliverOutcome | void> {
   const text = payload.text?.trim() ?? '';
   const mediaUrls = resolveMediaUrls(payload);
   const hasMedia = mediaUrls.length > 0;
@@ -106,7 +114,7 @@ export async function deliverReply(
     if (ctx.textToSpeech && text) {
       const handled = await handleVoiceIntent(text, ctx);
       if (handled) {
-        return; // 语音已发送，不再重复发送媒体或文本
+        return { visibleReplySent: true }; // 语音已发送，不再重复发送媒体或文本
       }
     }
     // TTS 不可用或合成失败 → 降级为纯文本 + 媒体
@@ -114,33 +122,38 @@ export async function deliverReply(
 
   // ── Layer 2: 媒体发送 ──
   if (hasMedia) {
-    await sendMediaUrls(ctx, mediaUrls);
+    const media = await sendMediaUrls(ctx, mediaUrls);
     // 附带文本一并发送
+    let textSent = false;
     if (text) {
       const result = await ctx.sendText(ctx.qualifiedTarget, text);
-      if (result.error) {
+      textSent = !result.error;
+      if (!textSent) {
         ctx.log?.error(`[media] sendText failed: ${result.error}`);
       }
     }
-    return;
+    return { visibleReplySent: media.sentCount > 0 || media.noticeSent || textSent };
   }
 
   // ── Layer 3: 纯文本回复 ──
   if (!text) return;
 
+  let result: SendResult | void;
   if (ctx.debouncer) {
-    await ctx.debouncer.enqueue(ctx.qualifiedTarget, text);
+    result = await ctx.debouncer.enqueue(ctx.qualifiedTarget, text);
   } else {
-    const result = await ctx.sendText(ctx.qualifiedTarget, text);
-    if (result.error) {
-      ctx.log?.error(`[text] sendText failed: ${result.error}`);
-    }
+    result = await ctx.sendText(ctx.qualifiedTarget, text);
   }
+  if (result?.error) {
+    ctx.log?.error(`[text] sendText failed: ${result.error}`);
+    return { visibleReplySent: false };
+  }
+  return { visibleReplySent: true };
 }
 
 // ── 媒体批量发送 ──
 
-async function sendMediaUrls(ctx: DeliverContext, urls: string[]): Promise<void> {
+async function sendMediaUrls(ctx: DeliverContext, urls: string[]): Promise<{ sentCount: number; noticeSent: boolean }> {
   const failedUrls: string[] = [];
   for (const url of urls) {
     const result = await sendMedia({
@@ -168,7 +181,9 @@ async function sendMediaUrls(ctx: DeliverContext, urls: string[]): Promise<void>
     if (textResult.error) {
       ctx.log?.error(`[media] failed to send failure notification: ${textResult.error}`);
     }
+    return { sentCount: urls.length - failedUrls.length, noticeSent: !textResult.error };
   }
+  return { sentCount: urls.length, noticeSent: false };
 }
 
 // ── 语音意图处理 ──

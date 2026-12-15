@@ -14,12 +14,13 @@ import { dispatchToOpenClaw } from '../dispatch/index.js';
 import { runWithRequestContext } from '../request-context.js';
 import { getApprovalHandler } from '../features/approval-handler.js';
 import { recordKnownUser } from '../features/proactive.js';
-import { cacheMsgId } from '../features/msgid-cache.js';
+import { noteInboundMessage } from '../outbound/passive-msgid.js';
 import { getAdapters } from '../adapter/resolve.js';
 import { isPolicyAdmin, resolveOwnerAdminEntriesFromRuntime } from '../auth/admin-allowlist.js';
 import { resolveGroupConfigFromAccount, resolveGroupPolicy, resolveMentionPatterns } from '../config.js';
 import { getPackageVersion } from '../utils/pkg-version.js';
 import { getOpenClawVersion } from '../bot-instance.js';
+import { runOncePerMessage } from './ingress-dedupe.js';
 
 export async function handleMessage(
   ctx: MiddlewareContext,
@@ -42,7 +43,7 @@ export async function handleMessage(
   }
 
   try {
-    cacheMsgId(scope, msg.replyTarget.targetId, msg.messageId);
+    noteInboundMessage(account.accountId, msg.messageId, msg.timestamp, scope, msg.replyTarget.targetId);
 
     recordKnownUser({
       type: scope === 'group' ? 'group' : 'c2c',
@@ -59,7 +60,11 @@ export async function handleMessage(
         openId: msg.senderId,
         target: targetId,
       },
-      () => dispatchToOpenClaw(ctx, msg, account, runtime, log),
+      () => runOncePerMessage(
+        { accountId: account.accountId, messageId: msg.messageId },
+        () => dispatchToOpenClaw(ctx, msg, account, runtime, log),
+        hlog,
+      ),
     );
   } catch (err) {
     hlog.error(`dispatch error: ${err}`);

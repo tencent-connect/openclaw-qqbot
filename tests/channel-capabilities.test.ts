@@ -1,0 +1,83 @@
+/**
+ * 通道向宿主声明的能力
+ *
+ * 只声明插件确实实现的能力：语音回复（文字转语音后以 QQ 语音消息发送）、媒体、分块回复。
+ *
+ * 运行方式:  npm test
+ */
+import assert from 'node:assert';
+import { beforeEach, it, vi } from 'vitest';
+import type { OpenClawConfig, SendMediaContext } from 'openclaw/plugin-sdk';
+import { qqbotPlugin } from '../src/channel.js';
+
+// 凭证备份默认按“不存在”处理，用例不读取真实的数据目录
+vi.mock('../src/features/credential-backup.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/features/credential-backup.js')>()),
+  loadCredentialBackup: vi.fn(() => null),
+}));
+
+it('声明私聊和群聊两种会话类型', () => {
+  assert.deepEqual(qqbotPlugin.capabilities?.chatTypes, ['direct', 'group']);
+});
+
+it('声明支持媒体和分块回复', () => {
+  assert.equal(qqbotPlugin.capabilities?.media, true);
+  assert.equal(qqbotPlugin.capabilities?.blockStreaming, true);
+});
+
+it('声明语音回复：文字转语音后以 QQ 语音消息发送', () => {
+  assert.deepEqual(qqbotPlugin.capabilities?.tts, {
+    voice: { synthesisTarget: 'voice-note', transcodesAudio: true },
+  });
+});
+
+it('不声明话题和表情回应', () => {
+  assert.equal(qqbotPlugin.capabilities?.threads, false);
+  assert.equal(qqbotPlugin.capabilities?.reactions, false);
+  assert.equal(qqbotPlugin.capabilities?.polls, undefined);
+  assert.equal(qqbotPlugin.capabilities?.edit, undefined);
+  assert.equal(qqbotPlugin.capabilities?.unsend, undefined);
+});
+
+// 只捕获插件交给发送层的参数，不真正发送
+const { sendMediaCalls } = vi.hoisted(() => ({
+  sendMediaCalls: [] as Array<{ mediaKind?: string }>,
+}));
+vi.mock('../src/outbound/media-send.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/outbound/media-send.js')>()),
+  sendMedia: vi.fn(async (params: { mediaKind?: string }) => {
+    sendMediaCalls.push({ mediaKind: params.mediaKind });
+    return { messageId: 'sent' };
+  }),
+}));
+
+beforeEach(() => {
+  sendMediaCalls.length = 0;
+});
+
+function sendMediaContext(mediaUrl: string, audioAsVoice?: boolean): SendMediaContext {
+  return {
+    to: 'qqbot:c2c:u1',
+    mediaUrl,
+    accountId: 'acc',
+    ...(audioAsVoice === undefined ? {} : { audioAsVoice }),
+    cfg: {} as OpenClawConfig,
+  };
+}
+
+it('宿主标记为语音的媒体向 sendMedia 传入 voice 类型', async () => {
+  await qqbotPlugin.outbound?.sendMedia?.(sendMediaContext('/tmp/voice---1.pcm', true));
+  assert.deepEqual(sendMediaCalls, [{ mediaKind: 'voice' }]);
+});
+
+it('宿主没有标记语音时不指定类型，交给 sendMedia 按扩展名推断', async () => {
+  await qqbotPlugin.outbound?.sendMedia?.(sendMediaContext('/tmp/a.mp3'));
+  await qqbotPlugin.outbound?.sendMedia?.(sendMediaContext('/tmp/a.mp3', false));
+  assert.deepEqual(sendMediaCalls, [{ mediaKind: undefined }, { mediaKind: undefined }]);
+});
+
+it('带语音标记的回复里，图片和视频不按语音发送', async () => {
+  await qqbotPlugin.outbound?.sendMedia?.(sendMediaContext('/tmp/a.png', true));
+  await qqbotPlugin.outbound?.sendMedia?.(sendMediaContext('https://example.com/a.mp4', true));
+  assert.deepEqual(sendMediaCalls, [{ mediaKind: undefined }, { mediaKind: undefined }]);
+});

@@ -22,6 +22,10 @@ const OPTIONAL: ApiProbe[] = [
     name: 'channel.reply.dispatchReplyWithBufferedBlockDispatcher',
     probe: (rt) => typeof (rt as any).channel?.reply?.dispatchReplyWithBufferedBlockDispatcher === 'function',
   },
+  {
+    name: 'channel.reply.dispatchReplyFromConfig (steer)',
+    probe: (rt) => typeof (rt as any).channel?.reply?.dispatchReplyFromConfig === 'function',
+  },
   { name: 'channel.inbound.run (degraded)', probe: (rt) => {
     const c = (rt as any).channel;
     return typeof c?.inbound?.run === 'function' || typeof c?.turn?.run === 'function';

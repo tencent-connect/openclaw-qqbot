@@ -50,6 +50,8 @@ declare module "openclaw/plugin-sdk" {
    */
   export interface ChannelReply {
     handleIncomingMessage?: (options: unknown) => Promise<unknown>;
+    /** 宿主的会话队列入口，传给 dispatchReplyWithBufferedBlockDispatcher 后由宿主排队 */
+    dispatchReplyFromConfig?: (params: unknown) => Promise<unknown>;
     formatInboundEnvelope?: (...args: unknown[]) => unknown;
     finalizeInboundContext?: (...args: unknown[]) => unknown;
     resolveEnvelopeFormatOptions?: (...args: unknown[]) => unknown;
@@ -317,6 +319,8 @@ declare module "openclaw/plugin-sdk" {
     mediaUrl?: string;
     accountId?: string;
     replyToId?: string;
+    /** 宿主判定这段音频应作为语音消息发送（文字转语音的结果），对应宿主的 ChannelMessageSendMediaContext */
+    audioAsVoice?: boolean;
     cfg: OpenClawConfig;
   }
 
@@ -781,6 +785,42 @@ declare module "openclaw/plugin-sdk/core" {
 
   // 允许其它 core 导出被逐步补齐（避免引入大量严格类型时频繁改代码）
   export * from "openclaw/plugin-sdk";
+}
+
+/** 按事件键的持久回放守卫，用于入站消息去重。 */
+declare module "openclaw/plugin-sdk/persistent-dedupe" {
+  export interface ClaimableDedupeOptions {
+    pluginId: string;
+    namespacePrefix: string;
+    ttlMs: number;
+    memoryMaxSize?: number;
+    stateMaxEntries?: number;
+  }
+
+  export interface ChannelReplayClaimHandle {
+    commit: (options?: unknown) => Promise<boolean>;
+    release: (options?: { error?: unknown }) => void;
+  }
+
+  export type ChannelReplayClaimResult =
+    | { kind: "claimed"; handle: ChannelReplayClaimHandle }
+    | { kind: "duplicate" }
+    | { kind: "inflight"; pending: Promise<boolean> }
+    | { kind: "invalid" };
+
+  export type ChannelReplayGuardParams<TEvent> = {
+    dedupe: ClaimableDedupeOptions;
+    buildReplayKey: (event: TEvent) => string;
+    namespace?: (event: TEvent) => string | undefined;
+  };
+
+  export interface ChannelReplayGuard<TEvent> {
+    claim: (event: TEvent, options?: unknown) => Promise<ChannelReplayClaimResult>;
+  }
+
+  export function createChannelReplayGuard<TEvent>(
+    params: ChannelReplayGuardParams<TEvent>,
+  ): ChannelReplayGuard<TEvent>;
 }
 
 declare module "openclaw/plugin-sdk/gateway-runtime" {

@@ -86,8 +86,16 @@ export function getFileSize(filePath: string): number {
 // ── 扩展名 → MediaKind 映射 ──
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.ico']);
-const VOICE_EXTS = new Set(['.wav', '.mp3', '.silk', '.amr', '.ogg', '.flac', '.aac', '.m4a']);
+const VOICE_EXTS = new Set(['.wav', '.mp3', '.silk', '.amr', '.ogg', '.opus', '.flac', '.aac', '.m4a']);
 const VIDEO_EXTS = new Set(['.mp4', '.avi', '.mov', '.mkv', '.webm', '.flv', '.wmv']);
+
+/**
+ * 按扩展名判断是否为图片或视频文件
+ */
+export function isImageOrVideoFile(filePath: string): boolean {
+  const ext = path.extname(filePath).toLowerCase();
+  return IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext);
+}
 
 /**
  * 根据文件扩展名推断 MediaKind
