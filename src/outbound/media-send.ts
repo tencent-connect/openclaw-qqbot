@@ -21,6 +21,8 @@ import { getAdapters } from '../adapter/resolve.js';
 import type { PluginLogger } from '../utils/plugin-logger.js';
 import { validateRemoteUrl } from '../utils/ssrf-guard.js';
 import { getGateway } from './outbound-service.js';
+import { describeSendError } from './send-result.js';
+import { isMsgIdRejected, sendWithMsgIdFallback } from './passive-msgid.js';
 import { parseTarget } from './target.js';
 import {
   isLocalFilePath,
@@ -45,8 +47,8 @@ export interface SendMediaParams {
   mediaKind?: MediaKind;
   /** MIME type 提示（优先级次于 mediaKind） */
   mimeType?: string;
-  /** 被动回复 ID */
-  replyToId?: string;
+  /** 被动回复的 msg_id；null 表示明确不带 */
+  replyToId?: string | null;
   /** 账户 ID */
   accountId: string;
   /** 日志 */
@@ -60,6 +62,10 @@ export interface SendMediaResult {
   error?: string;
   /** 是否走了 fallback 路径 */
   fallback?: boolean;
+  /** 平台返回的 HTTP 状态码 */
+  httpStatus?: number;
+  /** 平台返回的错误说明 */
+  bizMessage?: string;
 }
 
 // ── 安全常量 ──
@@ -130,9 +136,26 @@ const MAX_DATA_URL_BYTES = 10 * 1024 * 1024;
 // ── 统一入口 ──
 
 /**
- * 统一富媒体发送入口
+ * 发送富媒体。
+ *
+ * 被动回复的 msg_id 先经过窗口和限额检查；平台明确拒绝 msg_id 时去掉它用主动消息重发一次。
  */
 export async function sendMedia(params: SendMediaParams): Promise<SendMediaResult> {
+  if (!params.source) return sendMediaOnce(params);
+
+  const target = parseTarget(params.to);
+  return sendWithMsgIdFallback({
+    accountId: params.accountId,
+    scope: target.scope,
+    targetId: target.targetId,
+    replyToId: params.replyToId,
+    send: (replyToId) => sendMediaOnce({ ...params, replyToId }),
+    failureOf: (result) => (result.error ? result : undefined),
+    onResend: () => params.log?.child('media')?.warn('QQ rejected the msg_id, resending as a proactive message'),
+  });
+}
+
+async function sendMediaOnce(params: SendMediaParams): Promise<SendMediaResult> {
   const { source, accountId, log } = params;
   const mlog = log?.child('media');
 
@@ -286,7 +309,7 @@ async function sendImageMedia(
     });
     return { messageId: result.id };
   } catch (err) {
-    return { error: formatErr(err) };
+    return sendFailure(err);
   }
 }
 
@@ -305,6 +328,11 @@ async function sendVoiceMedia(
     });
     return { messageId: result.id };
   } catch (err) {
+    // msg_id 被平台拒绝时交给入口去掉 msg_id 重发，换成文件发送同样会被拒绝；
+    // 标记失效由入口负责，这里只做判断
+    if (params.replyToId && isMsgIdRejected(describeSendError(err))) {
+      return sendFailure(err);
+    }
     // 语音失败 → fallback 到文件发送
     params.log?.child('media')?.warn(`sendVoice failed (${formatErr(err)}), falling back to sendFile`);
     try {
@@ -334,7 +362,7 @@ async function sendVideoMedia(
     });
     return { messageId: result.id };
   } catch (err) {
-    return { error: formatErr(err) };
+    return sendFailure(err);
   }
 }
 
@@ -353,7 +381,7 @@ async function sendFileMedia(
     });
     return { messageId: result.id };
   } catch (err) {
-    return { error: formatErr(err) };
+    return sendFailure(err);
   }
 }
 
@@ -374,4 +402,10 @@ function resolveVoiceSource(source: string): { url?: string; base64?: string; lo
 function formatErr(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
+}
+
+/** 发送失败的结果，带上平台返回的状态码和说明，供 msg_id 降级判断。 */
+function sendFailure(err: unknown): SendMediaResult {
+  const detail = describeSendError(err);
+  return { error: formatErr(err), httpStatus: detail.httpStatus, bizMessage: detail.bizMessage };
 }

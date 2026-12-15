@@ -15,7 +15,6 @@ vi.mock('../src/gateway/middleware-setup.js', () => ({ setupMiddlewares: vi.fn()
 vi.mock('../src/gateway/event-handlers.js', () => ({ handleMessage: f.inbound, handleInteraction: vi.fn() }));
 vi.mock('../src/adapter/webhook.js', () => ({ createPluginWebhookAdapter: vi.fn() }));
 vi.mock('../src/features/ref-index-store.js', () => ({ getPersistedRefIndexStore: vi.fn() }));
-vi.mock('../src/features/msgid-cache.js', () => ({ getCachedMsgId: vi.fn() }));
 vi.mock('../src/utils/platform.js', () => ({ getQQBotDataDir: () => f.dir }));
 vi.mock('../src/utils/plugin-logger.js', () => ({
   createPluginLogger: () => {

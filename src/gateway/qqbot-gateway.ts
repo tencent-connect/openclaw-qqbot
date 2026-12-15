@@ -25,7 +25,6 @@ import { getQQBotDataDir } from '../utils/platform.js';
 import { buildUserAgent } from '../bot-instance.js';
 import { createPluginWebhookAdapter } from '../adapter/webhook.js';
 import { getPersistedRefIndexStore } from '../features/ref-index-store.js';
-import { getCachedMsgId } from '../features/msgid-cache.js';
 
 export interface GatewayCallbacks {
   onReady?: () => void;
@@ -34,7 +33,8 @@ export interface GatewayCallbacks {
 }
 
 export interface SendOptions {
-  msgId?: string;
+  /** 被动回复的 msg_id；null 表示明确不带，网关不再自动补 */
+  msgId?: string | null;
   text?: string;
 }
 
@@ -168,9 +168,14 @@ export class QQBotGateway {
     await this.bot.stop();
   }
 
+  /** 带上本次发送使用的 msg_id；没有指定时表示不带，由出站层决定是否借用入站消息 */
+  private withMsgId(target: ReplyTarget, opts?: SendOptions): ReplyTarget {
+    return opts?.msgId ? { ...target, msgId: opts.msgId } : target;
+  }
+
   async sendText(target: ReplyTarget, text: string, opts?: SendOptions): Promise<MessageResponse> {
     return withTimeout(
-      this.bot.sendText(attachMsgId(target, opts), text),
+      this.bot.sendText(this.withMsgId(target, opts), text),
       this.textTimeout, 'sendText',
     );
   }
@@ -180,7 +185,7 @@ export class QQBotGateway {
     source: string,
     opts?: SendOptions & { fileType?: MediaFileType },
   ): Promise<MessageResponse> {
-    const resolvedTarget = attachMsgId(target, opts);
+    const resolvedTarget = this.withMsgId(target, opts);
     const fileType = opts?.fileType ?? MediaFileType.IMAGE;
     const sourceOpts = resolveMediaSource(source);
     const result = await withTimeout(
@@ -195,7 +200,7 @@ export class QQBotGateway {
     source: { url?: string; base64?: string; localPath?: string },
     opts?: SendOptions,
   ): Promise<MessageResponse> {
-    const resolvedTarget = attachMsgId(target, opts);
+    const resolvedTarget = this.withMsgId(target, opts);
 
     if (source.base64) {
       const result = await withTimeout(
@@ -223,7 +228,7 @@ export class QQBotGateway {
     source: string,
     opts?: SendOptions,
   ): Promise<MessageResponse> {
-    const resolvedTarget = attachMsgId(target, opts);
+    const resolvedTarget = this.withMsgId(target, opts);
     const sourceOpts = resolveMediaSource(source);
     const result = await withTimeout(
       this.bot.sendMedia({ target: resolvedTarget, fileType: MediaFileType.VIDEO, ...sourceOpts, content: opts?.text }),
@@ -237,7 +242,7 @@ export class QQBotGateway {
     source: string,
     opts?: SendOptions & { fileName?: string },
   ): Promise<MessageResponse> {
-    const resolvedTarget = attachMsgId(target, opts);
+    const resolvedTarget = this.withMsgId(target, opts);
     const sourceOpts = resolveMediaSource(source);
     const result = await withTimeout(
       this.bot.sendMedia({ target: resolvedTarget, fileType: MediaFileType.FILE, ...sourceOpts, fileName: opts?.fileName, content: opts?.text }),
@@ -320,13 +325,6 @@ export class QQBotGateway {
       return session;
     };
   }
-}
-
-function attachMsgId(target: ReplyTarget, opts?: SendOptions): ReplyTarget {
-  if (opts?.msgId) return { ...target, msgId: opts.msgId };
-  // 无显式 msgId 时尝试从缓存获取
-  const cached = getCachedMsgId(target.scope, target.targetId);
-  return cached ? { ...target, msgId: cached } : target;
 }
 
 function resolveMediaSource(source: string): { url?: string; localPath?: string; fileData?: string } {

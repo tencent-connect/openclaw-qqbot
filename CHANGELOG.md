@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - Host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`) grant admin rights, same as `allowFrom`.
 - Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
+- Inbound messages are deduplicated for 24 hours in the plugin state directory, so a message redelivered by QQ or replayed after a restart is handled once. If the dedupe store is unavailable, messages are processed as before.
+- The plugin declares voice replies to the host (text-to-speech sent as a QQ voice message).
 
 ### Changed
 
@@ -23,6 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Allowlist matching ignores case and strips the `qqbot:` prefix.
 - **`@tencent-connect/qqbot-nodejs` upgraded to 1.1.0**; Node.js 20 or later is now required.
 - The plugin now tells the host directly that the `message` tool can `send`, instead of relying on a host fallback. The tool is declared only for an enabled account that has credentials.
+- On hosts that provide `channel.reply.dispatchReplyFromConfig` (v2026.10.10 and later), messages that arrive while a turn is running are queued by the host instead of being merged into one message by the plugin. `/steer` works, and the queue mode follows the host setting (`messages.queue`, default `steer`). The host queues per session, so messages from different members of a group can now run at the same time instead of being processed one by one. Older hosts keep the merge behaviour.
+- The passive reply window for private chats and groups is 1 hour, now counted from the time the inbound message arrived instead of the first reply. Replies sent after the window are proactive messages.
+- A send that does not name the message it replies to borrows the latest inbound message of the conversation to reply passively. The borrowing window was 5 minutes in groups and 30 minutes in private chats; it is now the same 1 hour, with the same per-message reply limit, and a `msg_id` rejected by QQ is no longer borrowed.
 
 ### Fixed
 
@@ -36,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - When replying to a message, the quoted message's id sent to the host was the id of the current message. It is now the id of the quoted message.
 - Heartbeat and other messages to the owner were skipped with `no-route` when the plugin did not tell the host that the target is a direct chat. The plugin now does.
 - Sending to a direct chat wrapped by the host as `user:c2c:<OpenID>` failed with "Unknown target". The plugin now tells the host its direct-chat target and also accepts the wrapped form.
+- When QQ rejects an expired `msg_id` (HTTP 400, `msg_id invalid or unauthorized`), the reply is now resent once as a proactive message and the id is no longer used for passive replies.
+- A text-to-speech reply could be sent as an image instead of a voice message. It is now sent as a voice message.
+- A QQ send that failed was reported to the host as delivered. It is now reported as not visible, so the host can fall back, and text that failed to send is no longer treated as already sent.
 
 ---
 

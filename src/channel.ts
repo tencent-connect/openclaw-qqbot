@@ -27,6 +27,7 @@ import { getQQBotRuntime, tryGetQQBotRuntime } from './runtime.js';
 import { getAdapters } from './adapter/resolve.js';
 import { sendText, getGateway } from './outbound/outbound-service.js';
 import { sendMedia } from './outbound/media-send.js';
+import { isImageOrVideoFile } from './outbound/local-file-router.js';
 import { createPluginLogger, type PluginLogger } from './utils/plugin-logger.js';
 import { qqbotSetupWizard } from './setup/surface.js';
 import { qqbotLogin, startQrLogin, waitQrLogin } from './setup/login.js';
@@ -103,6 +104,8 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     reactions: false,
     threads: false,
     blockStreaming: true,
+    // 文字转语音后由插件转成 QQ 语音格式（SILK）发送
+    tts: { voice: { synthesisTarget: 'voice-note', transcodesAudio: true } },
   },
   gatewayMethods: ['web.login.start', 'web.login.wait'],
   reload: { configPrefixes: ['channels.qqbot'] },
@@ -273,10 +276,12 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
       if (result.error) throw new Error(result.error);
       return { channel: 'qqbot' as const, messageId: result.messageId ?? '' };
     },
-    sendMedia: async ({ to, text, mediaUrl, accountId, replyToId, cfg }) => {
+    sendMedia: async ({ to, text, mediaUrl, accountId, replyToId, audioAsVoice, cfg }) => {
       const resolvedAccountId = accountId ?? resolveDefaultQQBotAccountId(cfg);
       const outLog = createOutLog(resolvedAccountId);
-      outLog.debug(`sendMedia to=${to} url=${mediaUrl?.slice(0, 80)} len=${text?.length ?? 0} replyTo=${replyToId ?? '-'}`);
+      outLog.debug(`sendMedia to=${to} url=${mediaUrl?.slice(0, 80)} len=${text?.length ?? 0} replyTo=${replyToId ?? '-'} voice=${!!audioAsVoice}`);
+      // 宿主的语音标记作用于整条回复：其中的图片和视频仍按原类型发送
+      const asVoice = audioAsVoice === true && !isImageOrVideoFile(mediaUrl ?? '');
       const result = await sendMedia({
         to,
         source: mediaUrl ?? '',
@@ -285,10 +290,15 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
         accountId: resolvedAccountId,
         log: outLog,
         agentId: resolveMCPAgentId(to, resolvedAccountId, cfg, outLog),
+        // 宿主已判定是语音时不再按扩展名推断
+        mediaKind: asVoice ? 'voice' : undefined,
       });
       if (result.error) {
         outLog.error(`sendMedia failed: ${result.error}`);
         throw new Error(result.error);
+      }
+      if (result.fallback) {
+        outLog.warn('sendMedia: voice could not be sent as a voice message, sent as a file instead');
       }
       return { channel: 'qqbot' as const, messageId: result.messageId ?? '' };
     },
