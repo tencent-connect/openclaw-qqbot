@@ -18,24 +18,3 @@ export function isApprovalPayload(payload: unknown): boolean {
   const text = typeof p.text === 'string' ? p.text : '';
   return /(?:Plugin|Exec) approval (?:required|allowed|denied|expired)/i.test(text);
 }
-
-/** 审批 ChannelPlugin stub — 空壳实现（实际审批由 features/approval-handler 处理） */
-export const approvalStubs = {
-  execApprovals: {
-    getInitiatingSurfaceState: () => ({ kind: 'enabled' as const }),
-    shouldSuppressForwardingFallback: () => true,
-    shouldSuppressLocalPrompt: ({ payload }: { payload: unknown }) => isApprovalPayload(payload),
-    buildPendingPayload: () => null,
-    buildResolvedPayload: () => null,
-  },
-  approvals: {
-    delivery: {
-      hasConfiguredDmRoute: () => true,
-      shouldSuppressForwardingFallback: () => true,
-    },
-    render: {
-      exec: { buildPendingPayload: () => null, buildResolvedPayload: () => null },
-      plugin: { buildPendingPayload: () => null, buildResolvedPayload: () => null },
-    },
-  },
-} as const;

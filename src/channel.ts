@@ -39,8 +39,7 @@ import {
 import { sanitizeQQBotText } from './outbound/sanitize.js';
 import { runAccountGateway, logoutAndClearCredentials, stopAccountGracefully } from './gateway/lifecycle.js';
 import { loadCredentialBackup } from './features/credential-backup.js';
-import { isApprovalPayload, approvalStubs } from './features/approval-utils.js';
-import { qqbotOnboardingAdapter } from './features/onboarding.js';
+import { isApprovalPayload } from './features/approval-utils.js';
 import { stripMentionText } from './utils/mention.js';
 import {
   authorizeApprovalAction,
@@ -65,6 +64,27 @@ const GFM_TABLE_SEP_RE = /^\|[\s:-]+\|/;
  */
 function isGfmTableLine(line: string): boolean {
   return GFM_TABLE_DATA_RE.test(line) || GFM_TABLE_SEP_RE.test(line);
+}
+
+/** 账号是否已配置凭证：配置里的 AppSecret，或本地保存的凭证备份 */
+function isAccountConfigured(account: ResolvedQQBotAccount | undefined): boolean {
+  if (account?.appId && account?.clientSecret) return true;
+  return loadCredentialBackup(account?.accountId) !== null;
+}
+
+/**
+ * 通道已启用，并且账号可用：账号已启用且已配置凭证。
+ * 指定 accountId 时只看这个账号，否则看通道里的任一账号。
+ */
+function hasUsableQQBotAccount(cfg: OpenClawConfig, accountId?: string): boolean {
+  const qqbot = cfg.channels?.qqbot as { enabled?: boolean } | undefined;
+  if (qqbot?.enabled === false) return false;
+  const accountIds = listQQBotAccountIds(cfg);
+  const candidates = accountId === undefined ? accountIds : accountIds.filter((id) => id === accountId);
+  return candidates.some((id) => {
+    const account = resolveQQBotAccount(cfg, id);
+    return account.enabled && isAccountConfigured(account);
+  });
 }
 
 export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
@@ -115,9 +135,6 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     },
   },
 
-  // @ts-ignore onboarding 兼容
-  onboarding: qqbotOnboardingAdapter,
-
   // ── 配置管理 ──
   config: {
     listAccountIds: (cfg) => listQQBotAccountIds(cfg),
@@ -130,10 +147,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
         cfg, sectionKey: 'qqbot', accountId,
         clearBaseFields: ['appId', 'clientSecret', 'clientSecretFile', 'name'],
       }),
-    isConfigured: (account) => {
-      if (account?.appId && account?.clientSecret) return true;
-      return loadCredentialBackup(account?.accountId) !== null;
-    },
+    isConfigured: (account) => isAccountConfigured(account),
     describeAccount: (account) => ({
       accountId: account?.accountId ?? DEFAULT_ACCOUNT_ID,
       name: account?.name,
@@ -191,6 +205,13 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
       looksLikeId: isQQBotTarget,
       hint: 'QQ Bot 目标格式: qqbot:c2c:openid (私聊) 或 qqbot:group:groupid (群聊)',
     },
+  },
+
+  // ── message 工具 ──
+  actions: {
+    // 告知宿主 message 工具在本通道可以 send；指定账号或整个通道没有可用账号时不声明
+    describeMessageTool: ({ cfg, accountId }) =>
+      hasUsableQQBotAccount(cfg, accountId ?? undefined) ? { actions: ['send'] } : null,
   },
 
   // ── 出站 ──
@@ -334,9 +355,6 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
       lastOutboundAt: runtime?.lastOutboundAt ?? null,
     }),
   },
-
-  // ── 审批（stub — 实际由 features/approval-handler 处理）──
-  ...approvalStubs,
 };
 
 function resolveMCPAgentId(to: string, accountId: string, cfg: unknown, log?: PluginLogger): string | undefined {
