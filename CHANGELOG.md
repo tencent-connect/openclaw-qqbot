@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- The plugin exited the process itself on `SIGINT` / `SIGTERM` and cut off the host's cleanup on shutdown. It now leaves signals to the host.
 - Approval buttons sent a truncated id and the wrong decision.
 - Approval buttons and the group config toggle now work in group chats.
 - An account kept showing as connected after the WebSocket dropped; it now reports the disconnect and recovers on its own.
