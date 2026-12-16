@@ -5,6 +5,7 @@
  * 转换为 OpenClaw 框架标准的 InboundMessage 结构。
  */
 import type { MiddlewareContext, QQBotInboundMessage, HistoryEntry, ResolvedQuote } from '@tencent-connect/qqbot-nodejs';
+import { resolveQuotedRefEntry } from '../features/ref-index-store.js';
 import type { ResolvedQQBotAccount } from '../types.js';
 
 /**
@@ -25,6 +26,8 @@ export interface OpenClawInboundMessage {
     id: string;
     content: string;
     senderId: string;
+    /** 被引用的消息是不是机器人自己发的 */
+    isSelf?: boolean;
     attachments?: unknown[];
   };
   attachments?: unknown[];
@@ -54,12 +57,15 @@ function mapHistory(
  */
 function mapQuote(
   quote: ResolvedQuote | undefined,
+  accountId: string,
 ): OpenClawInboundMessage['quote'] {
   if (!quote) return undefined;
+  const entry = resolveQuotedRefEntry(quote, accountId);
   return {
-    id: quote.entry?.messageId ?? quote.refKey,
+    id: entry?.messageId?.trim() || quote.refKey,
     content: quote.text,
-    senderId: quote.entry?.senderId ?? '',
+    senderId: entry?.senderId ?? '',
+    isSelf: entry?.isBot === true,
     attachments: quote.attachments as unknown[],
   };
 }
@@ -110,7 +116,7 @@ export function buildEnvelope(
     messageId: msg.messageId,
     content,
     history: mapHistory(ctx.state.history as HistoryEntry[] | undefined),
-    quote: mapQuote(ctx.state.quote as ResolvedQuote | undefined),
+    quote: mapQuote(ctx.state.quote as ResolvedQuote | undefined, account.accountId),
     attachments: msg.attachments,
     imageUrls: processed?.imageUrls,
     groupId: scope === 'group' ? msg.replyTarget.targetId : undefined,

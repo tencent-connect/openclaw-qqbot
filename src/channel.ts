@@ -25,7 +25,7 @@ import {
 } from './config.js';
 import { getQQBotRuntime, tryGetQQBotRuntime } from './runtime.js';
 import { getAdapters } from './adapter/resolve.js';
-import { sendText, getGateway } from './outbound/outbound-service.js';
+import { sendText, getGateway, recallMessage } from './outbound/outbound-service.js';
 import { sendMedia } from './outbound/media-send.js';
 import { isImageOrVideoFile } from './outbound/local-file-router.js';
 import { createPluginLogger, type PluginLogger } from './utils/plugin-logger.js';
@@ -72,6 +72,22 @@ function isGfmTableLine(line: string): boolean {
   return GFM_TABLE_DATA_RE.test(line) || GFM_TABLE_SEP_RE.test(line);
 }
 
+/** 撤回消息的动作名。宿主对 delete 的参数说明更清楚，模型更容易填对；定时任务只能用 unsend */
+const RECALL_ACTIONS = ['unsend', 'delete'] as const;
+
+function isRecallAction(action: string): boolean {
+  return (RECALL_ACTIONS as readonly string[]).includes(action);
+}
+
+/** 按顺序取第一个非空字符串参数 */
+function pickParam(params: Record<string, unknown>, names: string[]): string | undefined {
+  for (const name of names) {
+    const value = params[name];
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return undefined;
+}
+
 /** 账号是否已配置凭证：配置里的 AppSecret，或本地保存的凭证备份 */
 function isAccountConfigured(account: ResolvedQQBotAccount | undefined): boolean {
   if (account?.appId && account?.clientSecret) return true;
@@ -109,6 +125,8 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     reactions: false,
     threads: false,
     blockStreaming: true,
+    // 撤回机器人自己发的消息
+    unsend: true,
     // 文字转语音后由插件转成 QQ 语音格式（SILK）发送
     tts: { voice: { synthesisTarget: 'voice-note', transcodesAudio: true } },
   },
@@ -217,9 +235,32 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
 
   // ── message 工具 ──
   actions: {
-    // 告知宿主 message 工具在本通道可以 send；指定账号或整个通道没有可用账号时不声明
+    // 告知宿主 message 工具在本通道可以 send、unsend 和 delete；指定账号或整个通道没有可用账号时不声明
     describeMessageTool: ({ cfg, accountId }) =>
-      hasUsableQQBotAccount(cfg, accountId ?? undefined) ? { actions: ['send'] } : null,
+      hasUsableQQBotAccount(cfg, accountId ?? undefined) ? { actions: ['send', ...RECALL_ACTIONS] } : null,
+    supportsAction: ({ action }) => isRecallAction(action),
+    handleAction: async ({ action, params, cfg, accountId }) => {
+      if (!isRecallAction(action)) {
+        throw new Error(`qqbot does not support the "${action}" message action`);
+      }
+      // 宿主的工具定义里 message_id 是 messageId 的别名
+      const messageId = pickParam(params, ['messageId', 'message_id']);
+      if (!messageId) throw new Error(`${action} requires messageId`);
+      // 宿主把目标归一化到 to；target 作为兜底
+      const target = pickParam(params, ['to', 'target']);
+      if (!target) throw new Error(`${action} requires a target`);
+      const account = resolveQQBotAccount(cfg, accountId ?? undefined);
+      const outLog = createOutLog(account.accountId);
+      outLog.info(`${action} to=${target} messageId=${messageId}`);
+      try {
+        await recallMessage({ to: target, messageId, account });
+      } catch (err) {
+        outLog.error(`${action} failed: ${err instanceof Error ? err.message : String(err)}`);
+        throw err;
+      }
+      const unsent = { ok: true, unsent: messageId };
+      return { content: [{ type: 'text' as const, text: JSON.stringify(unsent) }], details: unsent };
+    },
   },
 
   // ── 出站 ──

@@ -204,6 +204,8 @@ declare module "openclaw/plugin-sdk" {
     media?: boolean;
     reactions?: boolean;
     threads?: boolean;
+    /** 可以撤回机器人自己发的消息 */
+    unsend?: boolean;
     blockStreaming?: boolean;
     [key: string]: unknown;
   }
@@ -447,12 +449,25 @@ declare module "openclaw/plugin-sdk" {
     [key: string]: unknown;
   }
 
+  /** message 工具动作的执行上下文（仅覆盖当前项目用到的字段） */
+  export interface ChannelMessageActionContext {
+    action: string;
+    /** 宿主归一化后的动作参数：target 是发送目标，其余按动作而定 */
+    params: Record<string, unknown>;
+    cfg: OpenClawConfig;
+    accountId?: string | null;
+  }
+
   /** message 工具的动作声明（仅覆盖当前项目用到的字段） */
   export interface ChannelMessageActionsAdapter {
     /** 告知宿主 message 工具在本通道可用的动作；没有可用账号时返回 null */
     describeMessageTool: (params: { cfg: OpenClawConfig; accountId?: string | null }) =>
       | { actions: string[]; capabilities?: string[] }
       | null;
+    /** 本通道是否支持某个动作 */
+    supportsAction?: (params: { action: string }) => boolean;
+    /** 执行动作 */
+    handleAction?: (ctx: ChannelMessageActionContext) => Promise<AgentToolResult>;
     [key: string]: unknown;
   }
 

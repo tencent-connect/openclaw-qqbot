@@ -104,6 +104,8 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
             body: envelope.quote.content,
             sender: envelope.quote.senderId,
             isQuote: true,
+            // 被引用的消息是不是机器人自己发的
+            isSelf: envelope.quote.isSelf,
           }
         : undefined,
       groupSystemPrompt: envelope.systemPrompt,

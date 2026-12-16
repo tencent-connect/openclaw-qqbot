@@ -26,6 +26,7 @@ import type {
 import type { ResolvedQQBotAccount } from '../types.js';
 import type { ProcessedAttachments } from '../middleware/attachment.js';
 import { getAdapters } from '../adapter/resolve.js';
+import { resolveQuotedRefEntry } from '../features/ref-index-store.js';
 
 // ── 协议常量 ─────────────────────────────
 const QUOTE_BEGIN = '[Quoted message begins]';
@@ -73,7 +74,7 @@ export function assembleBody(
   const userContent = buildUserContent(ctx.message.content ?? '', processed);
 
   // ── Layer 2: quotePart ──
-  const quotePart = buildQuotePart(quote, quoted);
+  const quotePart = buildQuotePart(quote, quoted, account);
 
   // ── Layer 3: userMessage（群带 [sender] 前缀 + (@you)，合并消息特殊处理） ──
   const userMessage = mergedMessages && mergedMessages.length > 0
@@ -122,7 +123,11 @@ function buildUserContent(sanitizedRaw: string, processed: ProcessedAttachments 
 }
 
 /** Layer 2：[Quoted message begins]…[Quoted message ends] */
-function buildQuotePart(quote: ResolvedQuote | undefined, quoted: ProcessedAttachments | undefined): string {
+function buildQuotePart(
+  quote: ResolvedQuote | undefined,
+  quoted: ProcessedAttachments | undefined,
+  account: ResolvedQQBotAccount,
+): string {
   if (!quote) return '';
   const parts = [quote.text || 'Original content unavailable'];
   // 被引用消息里的语音转录、文件/视频描述紧跟在引用文本之后
@@ -132,7 +137,17 @@ function buildQuotePart(quote: ResolvedQuote | undefined, quoted: ProcessedAttac
   if (quoted?.otherInfo) {
     parts.push(quoted.otherInfo);
   }
+  // 被引用消息的消息 ID：宿主在界面上会隐藏这种独立成行的提示，模型仍能读到，撤回时要用它
+  const quotedMessageId = resolveQuotedMessageId(quote, account.accountId);
+  if (quotedMessageId) {
+    parts.push(`[message_id: ${quotedMessageId}]`);
+  }
   return `${QUOTE_BEGIN}\n${parts.join('\n')}\n${QUOTE_END}\n${CURRENT_MSG}\n`;
+}
+
+/** 被引用消息的消息 ID；没有本地记录时为 undefined */
+function resolveQuotedMessageId(quote: ResolvedQuote, accountId: string): string | undefined {
+  return resolveQuotedRefEntry(quote, accountId)?.messageId?.trim() || undefined;
 }
 
 /** Layer 3：quote + [Sender] {content}{(@you)?} */

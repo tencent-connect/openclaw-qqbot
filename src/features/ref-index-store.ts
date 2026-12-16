@@ -1,282 +1,358 @@
 /**
- * 持久化 RefIndex 存储
+ * 消息记录（引用索引）
  *
- * SDK 提供的 MemoryRefIndexStore 在进程重启后即丢失，
- * 而 QQ 引用消息（REFIDX_xxx）入站事件只携带 key，必须本地缓存才能回查。
+ * QQ 引用消息的入站事件只带引用键（REFIDX_xxx），被引用消息的内容必须本地留存才能回查。
+ * 机器人发出的消息也记在这里，撤回前用它确认目标是不是机器人自己在这个会话里发的。
  *
  * 设计：
- *   - 内存 LRU（与 SDK 同款）保证 O(1) 读取
- *   - JSONL 追加写持久化，进程重启时按时间顺序回放重建 LRU
- *   - 写入触发 compact 阈值时重写文件（去重 + 截断到 maxEntries）
- *   - 文件路径: ~/.openclaw/qqbot/data/ref-index.jsonl
+ *   - 数据存放在宿主的插件状态存储里（键值存储，命名空间 qqbot-ref-index），由宿主负责持久化和容量
+ *   - 记录原样使用 SDK 的结构，另加一个版本字段（REF_INDEX_RECORD_VERSION）
+ *   - 内存里保留一份镜像：SDK 的引用解析和引用段拼装需要同步读取
+ *   - 写入先更新内存，再按顺序排队写入宿主存储；入站处理不等待落盘
+ *   - 启动时从宿主存储读回镜像；旧版本留下的 JSONL 文件在首次启动时导入一次
+ *   - 没有宿主运行时（仅发送模式、测试）时只在内存里保存
  *
  * 实现 SDK 的 RefIndexStore 接口，可直接通过 `quoteRef({ store })` 注入。
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RefEntry, RefIndexStore } from '@tencent-connect/qqbot-nodejs';
+import type { RefEntry, RefIndexStore, ResolvedQuote } from '@tencent-connect/qqbot-nodejs';
 import { getQQBotDataDir } from '../utils/platform.js';
 import { createPluginLogger } from '../utils/plugin-logger.js';
 const log = createPluginLogger({ prefix: '[ref-index]' });
 
-
 // ── 常量 ──
 
-const DEFAULT_MAX_ENTRIES = 50000;
-const DEFAULT_FILENAME = 'ref-index.jsonl';
-/** 当磁盘 line 数超过 maxEntries * COMPACT_RATIO 时触发 compact */
-const COMPACT_RATIO = 2;
-/** 内存 LRU 的最小容量保护值 */
-const MIN_MAX_ENTRIES = 100;
+/** 宿主存储里的命名空间；所有账户共用，键里带账户 ID */
+const NAMESPACE = 'qqbot-ref-index';
+/** 宿主存储里所有账户合计保留的条数上限；每个账户的内存镜像也以它为上限 */
+const DEFAULT_MAX_ENTRIES = 50_000;
+/** 旧版本的记录文件名 */
+const LEGACY_FILENAME = 'ref-index.jsonl';
+/** 键里账户 ID 与引用键之间的分隔符 */
+const KEY_SEPARATOR = '\n';
 
-// ── 磁盘行结构 ──
+/** 宿主键值存储里本模块用到的操作；抽出接口便于替换和测试 */
+export type RefIndexBacking = {
+  register(key: string, value: unknown): Promise<unknown>;
+  entries(): Promise<Array<{ key: string; value: unknown; createdAt?: number }>>;
+};
 
-interface DiskLine {
-  /** RefIndex 键，例如 REFIDX_xxx 或 messageId */
-  k: string;
-  /** RefEntry 内容 */
-  v: RefEntry;
-  /** 写入时间戳（毫秒） */
-  t: number;
-}
-
-// ── 持久化 Store ──
-
-export interface PersistedRefIndexStoreOptions {
-  /** 内存与磁盘的最大条目数。默认 2000。 */
-  maxEntries?: number;
-  /** 自定义存储文件路径。默认 ~/.openclaw/qqbot/data/ref-index.jsonl */
-  filePath?: string;
-}
+/** 写进宿主存储的记录里版本字段的名字 */
+const RECORD_VERSION_FIELD = 'recordVersion';
+/**
+ * 记录格式的当前版本。以后调整记录结构时递增它；读取时按这个字段区分新旧记录，
+ * 没有这个字段的记录是加版本之前写入的，结构与版本 1 相同。
+ */
+export const REF_INDEX_RECORD_VERSION = 1;
 
 /**
- * 持久化版本的 RefIndexStore
- *
- * - get：仅查内存（启动时从磁盘回放重建）
- * - set：内存 + JSONL 追加写；磁盘行数过多时触发 compact
+ * 把记录转成写进宿主存储的样子：纯 JSON，并带上版本字段。
+ * 宿主拒绝带 undefined 字段的值。SDK 写入的记录里，没有用户名等可选信息时字段值就是 undefined；
+ * 内存里的记录保持 SDK 的原样。转不了时返回 undefined，这条不写入。
  */
-export class PersistedRefIndexStore implements RefIndexStore {
+function toStoredValue(entry: RefEntry): RefEntry | undefined {
+  try {
+    const plain = JSON.parse(JSON.stringify(entry)) as RefEntry;
+    return { ...plain, [RECORD_VERSION_FIELD]: REF_INDEX_RECORD_VERSION };
+  } catch {
+    return undefined;
+  }
+}
+
+type RefIndexStoreOptions = {
+  /** 内存镜像的条数上限 */
+  maxEntries?: number;
+  /** 旧版本记录文件的路径；存在时导入后改名 */
+  legacyFilePath?: string;
+};
+
+// ── 记录存储 ──
+
+export class RefIndexRecordStore implements RefIndexStore {
   private readonly memory = new Map<string, RefEntry>();
+  /** 消息 ID → 最近写入它的引用键；让按消息 ID 的查找不用遍历全部记录 */
+  private readonly keyByMessageId = new Map<string, string>();
+  /** 启动之后由 set 写入、且仍在内存里的引用键；回读和旧文件导入都不覆盖这些记录 */
+  private readonly freshKeys = new Set<string>();
   private readonly maxEntries: number;
-  private readonly filePath: string;
-  /** 当前磁盘累计写入的行数（用于 compact 阈值判断） */
-  private diskLineCount = 0;
-  /** 是否已成功初始化（磁盘回放完成） */
-  private initialized = false;
-  /** 串行化写入，防止并发 append 撕裂行 */
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly prefix: string;
+  private readonly legacyFilePath: string;
+  /** 启动回读（含旧文件导入）完成的标记 */
+  private readonly ready: Promise<void>;
+  /** 排队中的写入；不会变成拒绝状态 */
+  private writes: Promise<void> = Promise.resolve();
 
-  constructor(options: PersistedRefIndexStoreOptions = {}) {
-    this.maxEntries = Math.max(options.maxEntries ?? DEFAULT_MAX_ENTRIES, MIN_MAX_ENTRIES);
-    this.filePath = options.filePath ?? path.join(getQQBotDataDir('data'), DEFAULT_FILENAME);
-    this.init();
+  constructor(
+    private readonly accountId: string,
+    private readonly backing: RefIndexBacking | null,
+    options: RefIndexStoreOptions = {},
+  ) {
+    this.maxEntries = Math.max(options.maxEntries ?? DEFAULT_MAX_ENTRIES, 1);
+    this.prefix = `${accountId}${KEY_SEPARATOR}`;
+    this.legacyFilePath = options.legacyFilePath ?? path.join(getQQBotDataDir('data', accountId), LEGACY_FILENAME);
+    this.ready = this.hydrate();
   }
 
-  /**
-   * 初始化：按时间顺序回放 JSONL 重建内存 LRU
-   */
-  private init(): void {
-    try {
-      if (!fs.existsSync(this.filePath)) {
-        this.initialized = true;
-        return;
-      }
-      const raw = fs.readFileSync(this.filePath, 'utf8');
-      const lines = raw.split('\n').filter((l) => l.length > 0);
-      this.diskLineCount = lines.length;
-
-      // 按时间排序回放（防止文件被外部修改后乱序）
-      const parsed: DiskLine[] = [];
-      for (const line of lines) {
-        try {
-          const obj = JSON.parse(line) as DiskLine;
-          if (obj?.k && obj?.v) {
-            parsed.push(obj);
-          }
-        } catch {
-          // 跳过损坏行
-        }
-      }
-      parsed.sort((a, b) => a.t - b.t);
-
-      for (const { k, v } of parsed) {
-        this.touchMemory(k, v);
-      }
-
-      // 启动时若磁盘行数已超阈值，立刻 compact 一次
-      if (this.diskLineCount > this.maxEntries * COMPACT_RATIO) {
-        this.compactSync();
-      }
-    } catch (err) {
-      log.error(
-        `init failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      this.initialized = true;
-    }
-  }
-
-  // ── RefIndexStore 接口 ──
-
+  /** SDK 引用解析中间件用到的同步读取 */
   get(key: string): RefEntry | undefined {
     return this.memory.get(key);
   }
 
+  /** SDK 中间件和网关写入记录时调用；立即更新内存，落盘在后台进行 */
   set(key: string, entry: RefEntry): void {
-    this.touchMemory(key, entry);
-    // 追加写持久化（串行化）
-    this.writeChain = this.writeChain.then(() => this.appendToDisk(key, entry));
-  }
-
-  // ── 内部：内存 LRU 维护 ──
-
-  private touchMemory(key: string, entry: RefEntry): void {
-    // 已存在则先删除再插入，保证插入顺序 = LRU 顺序
-    if (this.memory.has(key)) {
-      this.memory.delete(key);
-    } else if (this.memory.size >= this.maxEntries) {
-      // 容量已满 → 淘汰最旧的（Map 的迭代顺序即插入顺序）
-      const oldest = this.memory.keys().next().value;
-      if (oldest !== undefined) {
-        this.memory.delete(oldest);
-      }
-    }
-    this.memory.set(key, entry);
-  }
-
-  // ── 内部：磁盘追加 + compact ──
-
-  private async appendToDisk(key: string, entry: RefEntry): Promise<void> {
-    const line: DiskLine = { k: key, v: entry, t: Date.now() };
-    const text = JSON.stringify(line) + '\n';
-    try {
-      await fs.promises.appendFile(this.filePath, text, 'utf8');
-      this.diskLineCount += 1;
-      if (this.diskLineCount > this.maxEntries * COMPACT_RATIO) {
-        await this.compact();
-      }
-    } catch (err) {
-      log.error(
-        `append failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    this.remember(key, entry);
+    const backing = this.backing;
+    const value = toStoredValue(entry);
+    if (backing && value) {
+      const storageKey = this.storageKey(key);
+      this.enqueue(() => backing.register(storageKey, value));
     }
   }
 
-  /**
-   * 异步 compact：将内存 LRU 状态完整重写到磁盘，丢弃历史冗余。
-   */
-  private async compact(): Promise<void> {
-    const tmpPath = `${this.filePath}.tmp`;
-    try {
-      const now = Date.now();
-      // Map 迭代顺序 = 插入顺序（旧 → 新），保持 LRU 顺序
-      const lines: string[] = [];
-      for (const [k, v] of this.memory.entries()) {
-        lines.push(JSON.stringify({ k, v, t: now } satisfies DiskLine));
-      }
-      const content = lines.length > 0 ? lines.join('\n') + '\n' : '';
-      await fs.promises.writeFile(tmpPath, content, 'utf8');
-      await fs.promises.rename(tmpPath, this.filePath);
-      this.diskLineCount = lines.length;
-      log.info(
-        `compacted to ${lines.length} entries`,
-      );
-    } catch (err) {
-      log.error(
-        `compact failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      // 清理可能残留的 tmp 文件
-      try {
-        await fs.promises.unlink(tmpPath);
-      } catch {
-        // ignore
-      }
-    }
+  /** 按消息 ID 找记录；同一个 ID 有多条时取最近写入的那条 */
+  findByMessageId(messageId: string): RefEntry | undefined {
+    const key = this.keyByMessageId.get(messageId);
+    return key === undefined ? undefined : this.memory.get(key);
   }
 
-  /**
-   * 同步 compact（仅 init 阶段使用，避免回放后立刻保留巨大磁盘文件）
-   */
-  private compactSync(): void {
-    const tmpPath = `${this.filePath}.tmp`;
-    try {
-      const now = Date.now();
-      const lines: string[] = [];
-      for (const [k, v] of this.memory.entries()) {
-        lines.push(JSON.stringify({ k, v, t: now } satisfies DiskLine));
-      }
-      const content = lines.length > 0 ? lines.join('\n') + '\n' : '';
-      fs.writeFileSync(tmpPath, content, 'utf8');
-      fs.renameSync(tmpPath, this.filePath);
-      this.diskLineCount = lines.length;
-    } catch (err) {
-      log.error(
-        `compactSync failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
-
-  // ── 诊断 ──
-
-  /** 当前内存中的条目数 */
+  /** 当前内存中的条数 */
   get size(): number {
     return this.memory.size;
   }
 
-  /** 是否已完成初始化（磁盘回放） */
-  get isInitialized(): boolean {
-    return this.initialized;
+  /** 是否接上了宿主存储 */
+  get isPersistent(): boolean {
+    return this.backing !== null;
   }
 
-  /** 诊断快照 */
-  stats(): {
-    memoryEntries: number;
-    diskLines: number;
-    maxEntries: number;
-    filePath: string;
-  } {
-    return {
-      memoryEntries: this.memory.size,
-      diskLines: this.diskLineCount,
-      maxEntries: this.maxEntries,
-      filePath: this.filePath,
-    };
+  /** 等待启动回读完成 */
+  async whenReady(): Promise<void> {
+    await this.ready;
+  }
+
+  /** 等待排队中的写入全部结束 */
+  async flush(): Promise<void> {
+    await this.ready;
+    // 等待期间可能有新的写入入队，所以等到队列不再变化为止
+    for (let pending = this.writes; ; pending = this.writes) {
+      await pending;
+      if (pending === this.writes) return;
+    }
+  }
+
+  private storageKey(refKey: string): string {
+    return `${this.prefix}${refKey}`;
+  }
+
+  /** 写入串行执行；一次失败只记日志，不影响后面的写入 */
+  private enqueue(task: () => Promise<unknown>): void {
+    this.writes = this.writes
+      .then(task)
+      .then(() => undefined)
+      .catch((err: unknown) => {
+        log.error(`write failed (${this.accountId}): ${err instanceof Error ? err.message : String(err)}`);
+      });
+  }
+
+  /** 写入内存镜像，并维护消息 ID 索引 */
+  private remember(refKey: string, entry: RefEntry): void {
+    const existing = this.memory.get(refKey);
+    if (existing) {
+      this.memory.delete(refKey);
+      this.dropMessageIdIndex(refKey, existing);
+    } else if (this.memory.size >= this.maxEntries) {
+      // 容量已满 → 淘汰最旧的（Map 的迭代顺序即插入顺序）
+      const oldest = this.memory.keys().next().value;
+      const evicted = oldest === undefined ? undefined : this.memory.get(oldest);
+      if (oldest !== undefined) {
+        this.memory.delete(oldest);
+        this.freshKeys.delete(oldest);
+        if (evicted) this.dropMessageIdIndex(oldest, evicted);
+      }
+    }
+    this.memory.set(refKey, entry);
+    this.freshKeys.add(refKey);
+    if (typeof entry.messageId === 'string' && entry.messageId !== '') {
+      this.keyByMessageId.set(entry.messageId, refKey);
+    }
+  }
+
+  /** 只有索引仍指向这个引用键时才移除；指向别的键说明有更新的记录 */
+  private dropMessageIdIndex(refKey: string, entry: RefEntry): void {
+    if (typeof entry.messageId === 'string' && this.keyByMessageId.get(entry.messageId) === refKey) {
+      this.keyByMessageId.delete(entry.messageId);
+    }
+  }
+
+  /** 启动回读：不覆盖构造之后已经写入内存的记录 */
+  private async hydrate(): Promise<void> {
+    const backing = this.backing;
+    if (!backing) return;
+    try {
+      const stored = await backing.entries();
+      stored.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0));
+      for (const item of stored) {
+        if (!item.key.startsWith(this.prefix)) continue;
+        const entry = item.value as RefEntry | undefined;
+        if (entry && typeof entry === 'object') {
+          this.recall(item.key.slice(this.prefix.length), entry);
+        }
+      }
+      await this.importLegacyFile();
+    } catch (err) {
+      log.error(`hydrate failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
-   * 强制将当前内存状态持久化到磁盘（进程退出前调用）
+   * 把读回的记录放进内存；按写入时间从旧到新调用，所以同一个引用键、同一个消息 ID 都是后来者生效。
+   * 启动之后由 set 新写入的记录不会被覆盖。
    */
-  flush(): void {
-    this.compactSync();
+  private recall(refKey: string, entry: RefEntry): void {
+    if (this.freshKeys.has(refKey)) return;
+    this.memory.delete(refKey);
+    if (this.memory.size >= this.maxEntries) return;
+    this.memory.set(refKey, entry);
+    const messageId = entry.messageId;
+    if (typeof messageId === 'string' && messageId !== '') {
+      const current = this.keyByMessageId.get(messageId);
+      if (current === undefined || !this.freshKeys.has(current)) {
+        this.keyByMessageId.set(messageId, refKey);
+      }
+    }
+  }
+
+  /**
+   * 旧版本把记录写在 JSONL 文件里。首次启动时导入宿主存储，成功后把文件改名；
+   * 失败时保留文件，下次启动重试。
+   */
+  private async importLegacyFile(): Promise<void> {
+    const file = this.legacyFilePath;
+    const backing = this.backing;
+    if (!backing || !fs.existsSync(file)) return;
+
+    const rows: Array<{ key: string; value: RefEntry; writtenAt: number }> = [];
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const row = JSON.parse(line) as { k?: unknown; v?: unknown; t?: unknown };
+        if (typeof row.k === 'string' && row.v && typeof row.v === 'object') {
+          rows.push({ key: row.k, value: row.v as RefEntry, writtenAt: typeof row.t === 'number' ? row.t : 0 });
+        }
+      } catch {
+        // 跳过损坏的行
+      }
+    }
+    rows.sort((left, right) => left.writtenAt - right.writtenAt);
+    let attempted = 0;
+    let failed = 0;
+    for (const row of rows) {
+      // 启动之后已经重新写入的记录比旧文件新
+      if (this.freshKeys.has(row.key)) continue;
+      attempted += 1;
+      const value = toStoredValue(row.value);
+      try {
+        if (!value) throw new Error('record is not JSON-serializable');
+        await backing.register(this.storageKey(row.key), value);
+      } catch (err) {
+        failed += 1;
+        log.warn(`skip legacy record ${row.key}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      this.recall(row.key, row.value);
+    }
+    if (attempted > 0 && failed === attempted) {
+      // 一条都没写进去，多半是宿主存储暂时不可用：保留文件，下次启动重试
+      log.warn(`legacy records not imported (${failed} failed); will retry on next start`);
+      return;
+    }
+    // 改名后的文件里仍有导入失败的那几条，需要时可以人工找回
+    fs.rmSync(`${file}.migrated`, { force: true });
+    fs.renameSync(file, `${file}.migrated`);
+    if (attempted - failed > 0) log.info(`imported ${attempted - failed} records from ${file}`);
   }
 }
 
-// ── 默认单例（按 accountId 隔离） ──
+// ── 账户 → 存储实例 ──
 
-const stores = new Map<string, PersistedRefIndexStore>();
+const stores = new Map<string, RefIndexRecordStore>();
+/** 由账户 ID 取出对应的宿主存储；未接入宿主时返回 null */
+let resolveBacking: (accountId: string) => RefIndexBacking | null = () => null;
+
+/** 打开宿主的键值存储；没有这个接口或打开失败时返回 null，记录只在内存里保存 */
+function createBackingResolver(runtime: unknown): (accountId: string) => RefIndexBacking | null {
+  let cached: RefIndexBacking | null | undefined;
+  return () => {
+    if (cached !== undefined) return cached;
+    try {
+      const state = (runtime as { state?: { openKeyedStoreV2?: unknown } } | null)?.state;
+      const open = state?.openKeyedStoreV2;
+      const opened = typeof open === 'function'
+        ? (open as (options: { namespace: string; maxEntries: number }) => unknown)
+            .call(state, { namespace: NAMESPACE, maxEntries: DEFAULT_MAX_ENTRIES })
+        : null;
+      cached = isBacking(opened) ? opened : null;
+    } catch (err) {
+      // 打开可能只是暂时失败，不缓存结果，下一个账户会再试
+      log.warn(`keyed store unavailable; message records stay in memory: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+    if (cached === null) log.warn('host has no keyed store support; message records stay in memory');
+    return cached;
+  };
+}
+
+function isBacking(value: unknown): value is RefIndexBacking {
+  const candidate = value as Partial<RefIndexBacking> | null | undefined;
+  return typeof candidate?.register === 'function' && typeof candidate?.entries === 'function';
+}
 
 /**
- * 获取按 accountId 隔离的持久化 RefIndexStore 单例。
- *
- * 每个账户独立存储文件，避免多账户混用同一个 refIdx 命名空间。
+ * 被引用消息的本地记录。
+ * 消息自带引用内容时 SDK 不带记录（source 为 msg_elements），这时用引用键再查一次。
  */
+export function resolveQuotedRefEntry(quote: ResolvedQuote, accountId: string): RefEntry | undefined {
+  if (quote.entry) return quote.entry;
+  if (quote.source === 'none') return undefined;
+  return getPersistedRefIndexStore(accountId).get(quote.refKey);
+}
 
-export function getPersistedRefIndexStore(accountId: string): PersistedRefIndexStore {
+/**
+ * 接入宿主运行时。之后创建的记录存储会写入宿主的插件状态存储。
+ * 必须在任何记录存储被取走之前调用：这里会丢弃之前创建的实例，已经交给 SDK 中间件的旧实例不会再接入宿主。
+ */
+export function bindRefIndexStoreToRuntime(runtime: unknown): void {
+  resolveBacking = createBackingResolver(runtime);
+  // 之前创建的存储没有接入宿主，丢弃后按需重建
+  stores.clear();
+}
+
+/** 替换宿主存储的来源（测试或嵌入场景使用） */
+export function setRefIndexBackingResolver(resolver: (accountId: string) => RefIndexBacking | null): void {
+  resolveBacking = resolver;
+  stores.clear();
+}
+
+/**
+ * 获取按 accountId 隔离的记录存储。每个账户一份内存镜像，宿主存储里用键前缀区分账户。
+ */
+export function getPersistedRefIndexStore(accountId: string): RefIndexRecordStore {
   let store = stores.get(accountId);
   if (!store) {
-    const filePath = path.join(getQQBotDataDir('data', accountId), DEFAULT_FILENAME);
-    store = new PersistedRefIndexStore({ filePath });
+    store = new RefIndexRecordStore(accountId, resolveBacking(accountId));
     stores.set(accountId, store);
   }
   return store;
 }
 
-/**
- * 进程退出前 flush 所有 store
- */
-export function flushAllRefIndexStores(): void {
-  for (const store of stores.values()) {
-    store.flush();
-  }
+/** 等待所有账户排队中的写入结束；进程退出前调用 */
+export async function flushAllRefIndexStores(): Promise<void> {
+  await Promise.all([...stores.values()].map((store) => store.flush()));
+}
+
+/** 等待某个账户排队中的写入结束；账户停止时调用 */
+export async function flushRefIndexStore(accountId: string): Promise<void> {
+  await stores.get(accountId)?.flush();
 }

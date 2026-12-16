@@ -10,7 +10,21 @@ import assert from 'node:assert';
 import { assembleBody } from '../src/dispatch/body-assembler.js';
 import type { VoiceTranscript } from '../src/utils/voice-text.js';
 import type { ProcessedAttachments } from '../src/middleware/attachment.js';
-import { it as test } from 'vitest';
+import { it as test, vi } from 'vitest';
+
+// 引用键 → 本地记录的消息 ID；用来模拟 SDK 在 msg_elements 路径上不带 entry 的情况
+const refIndexStore = vi.hoisted(() => {
+  const entries = new Map<string, { messageId?: string }>();
+  return {
+    entries,
+    get: (key: string) => entries.get(key),
+  };
+});
+vi.mock('../src/features/ref-index-store.js', () => ({
+  getPersistedRefIndexStore: () => refIndexStore,
+  resolveQuotedRefEntry: (quote: { entry?: unknown; source: string; refKey: string }) =>
+    quote.entry ?? (quote.source === 'none' ? undefined : refIndexStore.get(quote.refKey)),
+}));
 
 // ── 测试基础设施 ──────────────────────────────────────────
 
@@ -260,6 +274,46 @@ test('quote 无 text：fallback Original content unavailable', () => {
   const msg = makeMsg({ sanitizedContent: 'reply' });
   const { agentBody } = assembleBody(ctx, msg, fakeAccount);
   assert.ok(agentBody.includes('Original content unavailable'), agentBody);
+});
+
+test('quote 命中本地记录：引用块末尾带一行 message_id 提示', () => {
+  const ctx = makeCtx({
+    sanitizedContent: '撤回这条消息',
+    kind: 'c2c',
+    state: {
+      quote: { refKey: 'r1', source: 'store', text: '原话', entry: { messageId: 'm-quoted', isBot: true } },
+    },
+  });
+  const msg = makeMsg({ sanitizedContent: '撤回这条消息' });
+  const { agentBody } = assembleBody(ctx, msg, fakeAccount);
+  assert.ok(
+    agentBody.startsWith('[Quoted message begins]\n原话\n[message_id: m-quoted]\n[Quoted message ends]\n'),
+    agentBody,
+  );
+});
+
+test('quote 来自消息自带的引用内容（没有 entry）：用引用键查本地记录补出 message_id 提示', () => {
+  refIndexStore.entries.set('r1', { messageId: 'm-looked-up' });
+  const ctx = makeCtx({
+    sanitizedContent: '撤回这条消息',
+    kind: 'c2c',
+    state: { quote: { refKey: 'r1', source: 'msg_elements', text: '原话' } },
+  });
+  const msg = makeMsg({ sanitizedContent: '撤回这条消息' });
+  const { agentBody } = assembleBody(ctx, msg, fakeAccount);
+  assert.ok(agentBody.includes('\n[message_id: m-looked-up]\n[Quoted message ends]\n'), agentBody);
+});
+
+test('quote 未命中本地记录：不带 message_id 提示', () => {
+  refIndexStore.entries.clear();
+  const ctx = makeCtx({
+    sanitizedContent: '撤回这条消息',
+    kind: 'c2c',
+    state: { quote: { refKey: 'r1', source: 'msg_elements', text: '原话' } },
+  });
+  const msg = makeMsg({ sanitizedContent: '撤回这条消息' });
+  const { agentBody } = assembleBody(ctx, msg, fakeAccount);
+  assert.ok(!agentBody.includes('[message_id:'), agentBody);
 });
 
 // ── Layer 5 · agentBody 历史前缀 / 命令直通 ──────────────

@@ -11,6 +11,7 @@ import {
   type MiddlewareContext,
   type InteractionEvent,
   type MessageResponse,
+  type RefEntry,
   type StreamSession,
   type GatewayDisconnect,
 } from '@tencent-connect/qqbot-nodejs';
@@ -180,6 +181,11 @@ export class QQBotGateway {
     );
   }
 
+  /** 撤回机器人自己发过的消息 */
+  async recallMessage(target: ReplyTarget, messageId: string): Promise<void> {
+    await withTimeout(this.bot.recallMessage(target, messageId), this.textTimeout, 'recallMessage');
+  }
+
   async sendMedia(
     target: ReplyTarget,
     source: string,
@@ -265,29 +271,25 @@ export class QQBotGateway {
     const { accountId, appId } = this.account;
     const senderName = this.account.config.name ?? appId;
 
-    const storeEntry = (msg: MessageResponse, content: string, scope: string, mediaKind?: string): void => {
+    const storeEntry = (
+      msg: MessageResponse,
+      content: string,
+      target: { scope: string; targetId?: string },
+      mediaKind?: string,
+    ): void => {
       const refIdx = msg.ext_info?.ref_idx;
       if (!refIdx) return;
-      // 空内容降级为媒体类型标签
-      const finalContent = content || mediaKind
-        ? mediaKind === 'voice' ? '[语音]'
-        : mediaKind === 'image' ? '[图片]'
-        : mediaKind ? `[${mediaKind}]`
-        : content
-        : '';
-      const entry = {
-        messageId: msg.id, content: finalContent, senderId: appId, senderName,
-        timestamp: typeof msg.timestamp === 'number' ? new Date(msg.timestamp).toISOString() : msg.timestamp,
-        isBot: true, scope,
-      };
-      getPersistedRefIndexStore(accountId).set(refIdx, entry as any);
+      getPersistedRefIndexStore(accountId).set(
+        refIdx,
+        buildSentMessageRecord({ msg, content, target, mediaKind, appId, senderName }),
+      );
     };
 
     // sendText → 直接捕获 text content
     const origSendText = this.bot.sendText.bind(this.bot);
     this.bot.sendText = async (target, text, ...rest) => {
       const result = await origSendText(target, text, ...rest);
-      storeEntry(result, text, target.scope);
+      storeEntry(result, text, target);
       return result;
     };
 
@@ -296,7 +298,7 @@ export class QQBotGateway {
     this.bot.sendMedia = async (params: any) => {
       const result = await origSendMedia(params);
       const msg = (result as any).message as MessageResponse | undefined;
-      if (msg) storeEntry(msg, '', params.target?.scope ?? '', params.mediaKind);
+      if (msg) storeEntry(msg, '', params.target ?? { scope: '' }, params.mediaKind);
       return result;
     };
 
@@ -314,17 +316,51 @@ export class QQBotGateway {
       session.complete = async (): Promise<any> => {
         const result = await origComplete();
         if (result?.ext_info?.ref_idx) {
-          getPersistedRefIndexStore(accountId).set(result.ext_info.ref_idx, {
-            messageId: result.id, content: lastContent, senderId: appId, senderName,
-            timestamp: typeof result.timestamp === 'number' ? new Date(result.timestamp).toISOString() : result.timestamp,
-            isBot: true, scope: opts.target?.scope ?? '',
-          } as any);
+          getPersistedRefIndexStore(accountId).set(
+            result.ext_info.ref_idx,
+            buildSentMessageRecord({
+              msg: result,
+              content: lastContent,
+              target: opts.target ?? { scope: '' },
+              appId,
+              senderName,
+            }),
+          );
         }
         return result;
       };
       return session;
     };
   }
+}
+
+/** 机器人发出的一条消息在本地记录里的内容。会话对方用于撤回前确认这条消息属于哪个会话 */
+export function buildSentMessageRecord(input: {
+  msg: MessageResponse;
+  content: string;
+  target: { scope: string; targetId?: string };
+  mediaKind?: string;
+  appId: string;
+  senderName?: string;
+}): RefEntry {
+  const { msg, content, target, mediaKind } = input;
+  // 空内容降级为媒体类型标签
+  const finalContent = content || mediaKind
+    ? mediaKind === 'voice' ? '[语音]'
+    : mediaKind === 'image' ? '[图片]'
+    : mediaKind ? `[${mediaKind}]`
+    : content
+    : '';
+  return {
+    messageId: msg.id,
+    content: finalContent,
+    senderId: input.appId,
+    senderName: input.senderName,
+    timestamp: typeof msg.timestamp === 'number' ? new Date(msg.timestamp).toISOString() : msg.timestamp,
+    isBot: true,
+    scope: target.scope,
+    targetId: target.targetId,
+  };
 }
 
 function resolveMediaSource(source: string): { url?: string; localPath?: string; fileData?: string } {

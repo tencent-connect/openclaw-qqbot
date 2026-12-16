@@ -20,6 +20,7 @@ import { saveCredentialBackup, loadCredentialBackup } from '../features/credenti
 import { triggerUpdateCheck } from '../features/update-checker.js';
 import { QQBotApprovalHandler, registerApprovalHandler, unregisterApprovalHandler, getApprovalHandler } from '../features/approval-handler.js';
 import { registerNativeApprovalRuntime } from '../features/approval-native.js';
+import { flushRefIndexStore } from '../features/ref-index-store.js';
 
 export interface StartAccountContext {
   account: ResolvedQQBotAccount;
@@ -38,6 +39,8 @@ export interface StartAccountContext {
 
 /** 等待 features 初始化收尾的最长时间，避免拖住账号的停止或重启。 */
 export const FEATURES_DRAIN_TIMEOUT_MS = 5_000;
+/** 账户停止时等待消息记录写入宿主存储的最长时间。 */
+export const REF_INDEX_FLUSH_TIMEOUT_MS = 2_000;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -256,6 +259,8 @@ export async function stopAccountGracefully(params: {
     await handler?.stop();
   } catch {
   }
+  // 网关停了之后不会再有新的记录；没写完的记录下次启动时查不到，不影响后续处理
+  await settleWithin(flushRefIndexStore(accountId), REF_INDEX_FLUSH_TIMEOUT_MS);
 }
 
 /**

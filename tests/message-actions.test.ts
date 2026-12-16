@@ -2,7 +2,7 @@
  * message 工具的动作声明
  *
  * 覆盖：
- *   - 有已启用且已配置凭证的账号时，声明 message 工具可以 send
+ *   - 有已启用且已配置凭证的账号时，声明 message 工具可以 send、unsend 和 delete
  *   - 宿主指定账号时只看该账号
  *   - 通道被禁用，或没有任何可用账号时，不声明
  *   - 只有本地凭证备份、没有配置密钥的账号也算可用
@@ -33,7 +33,7 @@ function describeMessageTool() {
 }
 
 const CONFIGURED = { enabled: true, appId: '100001', clientSecret: 'secret' };
-const USABLE = { actions: ['send'] };
+const USABLE = { actions: ['send', 'unsend', 'delete'] };
 
 describe('actions.describeMessageTool', () => {
   beforeEach(() => {
@@ -41,11 +41,11 @@ describe('actions.describeMessageTool', () => {
     vi.mocked(loadCredentialBackup).mockReturnValue(null);
   });
 
-  it('declares send for the default account configured at the top level', () => {
+  it('declares send, unsend and delete for the default account configured at the top level', () => {
     assert.deepEqual(describeMessageTool()({ cfg: makeCfg(CONFIGURED) }), USABLE);
   });
 
-  it('declares send when the channel-level enabled flag is omitted', () => {
+  it('declares the supported actions when the channel-level enabled flag is omitted', () => {
     const cfg = makeCfg({ accounts: { usable: { ...CONFIGURED } } });
 
     assert.deepEqual(describeMessageTool()({ cfg }), USABLE);
@@ -75,7 +75,7 @@ describe('actions.describeMessageTool', () => {
     assert.equal(describeMessageTool()({ cfg }), null);
   });
 
-  it('declares send when any account is usable', () => {
+  it('declares the supported actions when any account is usable', () => {
     const cfg = makeCfg({
       accounts: {
         disabled: { ...CONFIGURED, enabled: false },

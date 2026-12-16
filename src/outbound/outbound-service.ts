@@ -11,6 +11,8 @@ import type { ResolvedQQBotAccount } from '../types.js';
 import { parseTarget } from './target.js';
 import { describeSendError, type SendResult } from './send-result.js';
 import { clearPassiveMsgIds, sendWithMsgIdFallback } from './passive-msgid.js';
+import { checkRecallOwnership, describeRecallFailure } from '../features/recall-target.js';
+import { getPersistedRefIndexStore } from '../features/ref-index-store.js';
 
 export type { SendResult } from './send-result.js';
 
@@ -75,6 +77,30 @@ export async function sendText(params: {
     return { messageId: sent.id };
   } catch (err) {
     return describeSendError(err);
+  }
+}
+
+/** 撤回机器人自己发过的消息；不是机器人发的消息或失败时抛错。 */
+export async function recallMessage(params: {
+  to: string;
+  messageId: string;
+  account: ResolvedQQBotAccount;
+}): Promise<void> {
+  const target = parseTarget(params.to);
+  const record = getPersistedRefIndexStore(params.account.accountId).findByMessageId(params.messageId);
+  const ownership = checkRecallOwnership({ record, conversation: target });
+  if (!ownership.allowed) {
+    throw new Error(`failed to recall message ${params.messageId}: ${ownership.reason}`);
+  }
+  const gw = getOrCreateGateway(params.account);
+  try {
+    await gw.recallMessage(target, params.messageId);
+  } catch (err) {
+    const platformMessage = err instanceof Error ? err.message : String(err);
+    const hint = describeRecallFailure(platformMessage);
+    throw new Error(
+      `failed to recall message ${params.messageId}: ${platformMessage}${hint ? ` ${hint}` : ''}`,
+    );
   }
 }
 

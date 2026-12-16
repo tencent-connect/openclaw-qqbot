@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- The model's `message` tool can recall a message the bot sent on QQ (`unsend`; `delete` works the same way in interactive sessions).
+- Replying to a message and @-ing the bot passes the quoted message's id to the model.
 - Host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`) grant admin rights, same as `allowFrom`.
 - Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
 - Inbound messages are deduplicated for 24 hours in the plugin state directory, so a message redelivered by QQ or replayed after a restart is handled once. If the dedupe store is unavailable, messages are processed as before.
@@ -30,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - The passive reply window for private chats and groups is 1 hour, now counted from the time the inbound message arrived instead of the first reply. Replies sent after the window are proactive messages.
 - A send that does not name the message it replies to borrows the latest inbound message of the conversation to reply passively. The borrowing window was 5 minutes in groups and 30 minutes in private chats; it is now the same 1 hour, with the same per-message reply limit, and a `msg_id` rejected by QQ is no longer borrowed.
 - Default transcription model: `gpt-transcribe` on OpenAI's own API (`whisper-1` shuts down there on 2027-02-26), and `whisper-1` on other endpoints.
+- Message records used to resolve replies are kept in the host's plugin state instead of the `ref-index.jsonl` file.
 
 ### Fixed
 

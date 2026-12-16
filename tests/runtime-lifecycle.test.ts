@@ -3,8 +3,8 @@
  *
  * 覆盖：
  *   - 注册插件不占用宿主的 SIGINT / SIGTERM，只保留一个 beforeExit 兜底
- *   - 宿主停止服务时落盘全部账号的引用索引，重复调用无副作用
- *   - 进程自然退出时 beforeExit 仍会整理引用索引
+ *   - 进程退出前，排队中的消息记录写入会全部写入宿主存储
+ *   - 宿主停止插件服务时，stop 等到排队中的消息记录写入结束
  *   - 收到信号后宿主的异步清理能够完成
  *
  * 依赖构建产物 dist/index.cjs，运行方式:  npm run build && npm test
@@ -29,10 +29,8 @@ const POLL_INTERVAL_MS = 10;
 const KEEP_ALIVE_INTERVAL_MS = 1_000;
 /** 模拟宿主异步清理的耗时 */
 const HOST_CLEANUP_DELAY_MS = 50;
-/** 等待子进程里的异步追加写落盘的最长时间 */
-const APPEND_TIMEOUT_MS = 5_000;
-/** 每个账号在停止服务前写入的引用索引条数 */
-const ENTRIES_PER_ACCOUNT = 2;
+/** 退出前写入的引用索引条数（两个账号各一条） */
+const ENTRIES_BEFORE_EXIT = 2;
 
 if (!fs.existsSync(entry)) {
   throw new Error(`missing ${entry}; run "npm run build" before "npm test"`);
@@ -87,49 +85,54 @@ describe('plugin exit lifecycle', () => {
     `);
   });
 
-  it('persists every account ref index on service stop and tolerates repeated stops', { timeout: TEST_TIMEOUT_MS }, (context) => {
-    runInChild(context, `
+  it('writes queued ref index records to the host store before the process exits naturally', { timeout: TEST_TIMEOUT_MS }, (context) => {
+    const home = runInChild(context, `
+      // 假的宿主存储：写入经由 setImmediate 完成，和真实的异步写入一样会让事件循环保持活动
+      const rows = new Map();
+      const state = {
+        openKeyedStoreV2() {
+          return {
+            register: (key, value) => new Promise(resolve => setImmediate(() => { rows.set(key, value); resolve(); })),
+            entries: async () => [...rows].map(([key, value]) => ({ key, value })),
+          };
+        },
+      };
       register();
-      assert.equal(services.length, 1);
-      const service = services[0];
-      service.start({});
-      (async () => {
-        const accounts = ['account-a', 'account-b'];
-        for (const account of accounts) {
-          const store = q.getPersistedRefIndexStore(account);
-          const value = { messageId: account, content: 'pending quote ' + account };
-          store.set('REFIDX-test', value);
-          store.set('REFIDX-test', value);
-        }
-        // 等追加写落盘，之后磁盘行数的变化只能来自 stop
-        const deadline = Date.now() + ${APPEND_TIMEOUT_MS};
-        while (accounts.some(account => q.getPersistedRefIndexStore(account).stats().diskLines < ${ENTRIES_PER_ACCOUNT})) {
-          assert.ok(Date.now() < deadline, 'appends did not reach the disk');
-          await new Promise(resolve => setImmediate(resolve));
-        }
-        service.stop({});
-        service.stop({});
-        for (const account of accounts) {
-          const store = q.getPersistedRefIndexStore(account);
-          assert.equal(store.stats().diskLines, 1);
-          const reopened = new q.PersistedRefIndexStore({ filePath: store.stats().filePath });
-          assert.deepEqual(reopened.get('REFIDX-test'), { messageId: account, content: 'pending quote ' + account });
-        }
-      })();
+      q.setQQBotRuntime({ version: '2026.10.6', state });
+      for (const account of ['account-a', 'account-b']) {
+        const store = q.getPersistedRefIndexStore(account);
+        const value = { messageId: account, content: 'pending quote ' + account };
+        store.set('REFIDX-test', value);
+        store.set('REFIDX-test', value);
+      }
+      // 每次 beforeExit 都记下条数，退出前的最后一次为准
+      process.on('beforeExit', () => {
+        fs.writeFileSync(process.env.HOME + '/host-store-size', String(rows.size));
+      });
     `);
+    assert.equal(fs.readFileSync(path.join(home, 'host-store-size'), 'utf8'), String(ENTRIES_BEFORE_EXIT));
   });
 
-  it('compacts the latest ref index on beforeExit when the process exits naturally', { timeout: TEST_TIMEOUT_MS }, (context) => {
-    const home = runInChild(context, `
+  it('waits for queued ref index records when the host stops the plugin service', { timeout: TEST_TIMEOUT_MS }, (context) => {
+    runInChild(context, `
+      // 假的宿主存储：写入延迟一会儿才完成
+      const rows = new Map();
+      const state = {
+        openKeyedStoreV2() {
+          return {
+            register: (key, value) => new Promise(resolve => setTimeout(() => { rows.set(key, value); resolve(); }, ${HOST_CLEANUP_DELAY_MS})),
+            entries: async () => [...rows].map(([key, value]) => ({ key, value })),
+          };
+        },
+      };
       register();
-      const store = q.getPersistedRefIndexStore('natural-exit');
-      store.set('REFIDX-test', { messageId: 'old' });
-      store.set('REFIDX-test', { messageId: 'latest' });
+      q.setQQBotRuntime({ version: '2026.10.6', state });
+      q.getPersistedRefIndexStore('account-a').set('REFIDX-test', { messageId: 'm1', content: 'pending quote' });
+      (async () => {
+        await services[0].stop();
+        assert.equal(rows.size, 1);
+      })();
     `);
-    const file = path.join(home, '.openclaw/qqbot/data/natural-exit/ref-index.jsonl');
-    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0].v.messageId, 'latest');
   });
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
