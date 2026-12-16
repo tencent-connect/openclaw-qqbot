@@ -5,7 +5,7 @@
  *   - 写入立即进入内存，并排队写入宿主存储；flush 等待写入结束
  *   - 按消息 ID 查找，同一个 ID 取最近写入的记录
  *   - 启动时从宿主存储读回；回读不覆盖读回期间新写入的记录
- *   - 旧版本的 JSONL 文件导入一次后改名；单条失败不影响其余记录
+ *   - 旧版本的 JSONL 文件导入一次后改名；写入失败的记录保留到下次启动重试
  *   - 按消息 ID 查找在回读之后仍然取最近写入的记录
  *   - 没有宿主存储时只在内存里保存
  *   - 一次写入失败不影响后面的写入
@@ -236,7 +236,7 @@ test('旧文件里同一个引用键出现多次时，最后写入的那条生�
   assert.deepEqual(host.backing.rows.get('acc-1\nREFIDX_1')?.value, stored(entry('m1', 'new')));
 });
 
-test('旧文件导入时某条写入失败：跳过它，其余照常导入，文件照样改名', async () => {
+test('旧文件导入时某条写入失败：记录照常放进内存，文件保留下次重试', async () => {
   const file = writeLegacyFile([
     { k: 'REFIDX_1', v: entry('m1'), t: 1 },
     { k: 'REFIDX_2', v: entry('m2'), t: 2 },
@@ -247,8 +247,43 @@ test('旧文件导入时某条写入失败：跳过它，其余照常导入，�
   await store.whenReady();
 
   assert.deepEqual([...host.backing.rows.keys()], ['acc-1\nREFIDX_2']);
+  assert.equal(store.get('REFIDX_1')?.messageId, 'm1');
+  assert.equal(fs.existsSync(file), true);
+  assert.equal(fs.existsSync(`${file}.migrated`), false);
+
+  // 下次启动把失败的那条补上，然后改名
+  await new RefIndexRecordStore('acc-1', host.backing, { legacyFilePath: file }).whenReady();
+  assert.deepEqual([...host.backing.rows.keys()].sort(), ['acc-1\nREFIDX_1', 'acc-1\nREFIDX_2']);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('旧文件里同一个引用键出现多次且消息 ID 不同时，旧的消息 ID 不再找到', async () => {
+  const file = writeLegacyFile([
+    { k: 'REFIDX_1', v: entry('m1', 'old'), t: 1 },
+    { k: 'REFIDX_1', v: entry('m2', 'new'), t: 2 },
+  ]);
+  const host = fakeBacking();
+  const store = new RefIndexRecordStore('acc-1', host.backing, { legacyFilePath: file });
+  await store.whenReady();
+
+  assert.equal(store.get('REFIDX_1')?.messageId, 'm2');
+  assert.equal(store.findByMessageId('m1'), undefined);
+});
+
+test('读回的记录超过内存上限时，保留最新写入的那些', async () => {
+  const host = fakeBacking([
+    { key: 'acc-1\nREFIDX_1', value: entry('m1'), createdAt: 1 },
+    { key: 'acc-1\nREFIDX_2', value: entry('m2'), createdAt: 2 },
+    { key: 'acc-1\nREFIDX_3', value: entry('m3'), createdAt: 3 },
+  ]);
+  const store = new RefIndexRecordStore('acc-1', host.backing, { maxEntries: 2, legacyFilePath: noLegacyFile() });
+  await store.whenReady();
+
+  assert.equal(store.size, 2);
   assert.equal(store.get('REFIDX_1'), undefined);
-  assert.equal(fs.existsSync(`${file}.migrated`), true);
+  assert.equal(store.findByMessageId('m1'), undefined);
+  assert.equal(store.get('REFIDX_2')?.messageId, 'm2');
+  assert.equal(store.get('REFIDX_3')?.messageId, 'm3');
 });
 
 test('旧文件导入全部失败时保留文件，下次启动重试', async () => {

@@ -65,8 +65,6 @@ export { parseTarget } from './src/outbound/target.js';
 export { dispatchToOpenClaw } from './src/dispatch/index.js';
 export {
   RefIndexRecordStore,
-  /** @deprecated 改用 RefIndexRecordStore */
-  RefIndexRecordStore as PersistedRefIndexStore,
   getPersistedRefIndexStore,
   flushAllRefIndexStores,
 } from './src/features/ref-index-store.js';

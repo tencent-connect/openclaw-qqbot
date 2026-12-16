@@ -38,12 +38,12 @@ export function checkRecallOwnership(input: {
     };
   }
 
+  // 旧记录可能只有其中一个字段；有的字段逐一比较，都一致才通过
   const recordScope = text(record.scope);
   const recordTargetId = text(record.targetId);
   if (
-    recordScope !== undefined &&
-    recordTargetId !== undefined &&
-    (recordScope !== input.conversation.scope || recordTargetId !== input.conversation.targetId)
+    (recordScope !== undefined && recordScope !== input.conversation.scope) ||
+    (recordTargetId !== undefined && recordTargetId !== input.conversation.targetId)
   ) {
     return {
       allowed: false,
