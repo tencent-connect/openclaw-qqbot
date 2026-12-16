@@ -1,7 +1,7 @@
 /**
- * Gateway Runtime 动态加载（兼容旧版框架）
+ * 宿主 plugin-sdk 模块的动态加载（兼容旧版框架）
  *
- * openclaw < 3.22 上 gateway-runtime.js 不存在，此函数返回 null。
+ * openclaw < 3.22 上 gateway-runtime.js 不存在，加载函数返回 null。
  * 审批功能降级为不可用，不影响消息收发等核心能力。
  */
 import { createRequire } from 'node:module';
@@ -13,16 +13,14 @@ export interface ApprovalGatewayClient {
   request: (method: string, params: unknown) => Promise<unknown>;
 }
 
-/** 动态加载 gateway-runtime 模块，旧版框架不可用时返回 null */
-export function loadApprovalGatewayRuntime(): {
-  createOperatorApprovalsGatewayClient: (...args: any[]) => Promise<ApprovalGatewayClient>;
-} | null {
+/** 按子路径名在宿主根目录加载 plugin-sdk 模块，找不到时返回 null */
+function loadHostPluginSdkModule(name: string): any | null {
   const req = createRequire(__filename);
   const pluginRoot = path.resolve(path.dirname(__filename), '..', '..');
   const fs = req('node:fs') as typeof import('node:fs');
 
   const tryLoadFromRoot = (root: string) => {
-    for (const rel of ['dist/plugin-sdk/gateway-runtime.js', 'plugin-sdk/gateway-runtime.js']) {
+    for (const rel of [`dist/plugin-sdk/${name}.js`, `plugin-sdk/${name}.js`]) {
       const p = path.join(root, rel);
       try {
         if (fs.existsSync(p)) return req(p);
@@ -58,4 +56,19 @@ export function loadApprovalGatewayRuntime(): {
   } catch { /* fallback */ }
 
   return null;
+}
+
+/** 动态加载 gateway-runtime 模块，旧版框架不可用时返回 null */
+export function loadApprovalGatewayRuntime(): {
+  createOperatorApprovalsGatewayClient: (...args: any[]) => Promise<ApprovalGatewayClient>;
+} | null {
+  const mod = loadHostPluginSdkModule('gateway-runtime');
+  return mod?.createOperatorApprovalsGatewayClient ? mod : null;
+}
+
+/** 宿主原生审批运行时上下文使用的 capability 标识；宿主不支持原生审批时返回 null */
+export function loadNativeApprovalSdk(): { capability: string } | null {
+  const capability = loadHostPluginSdkModule('approval-handler-adapter-runtime')
+    ?.CHANNEL_APPROVAL_NATIVE_RUNTIME_CONTEXT_CAPABILITY;
+  return typeof capability === 'string' && capability ? { capability } : null;
 }

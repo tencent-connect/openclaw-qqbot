@@ -11,6 +11,10 @@ const f = vi.hoisted(() => ({
   stop: vi.fn(),
   approvalStart: vi.fn(),
   approvalStop: vi.fn(),
+  approvalStarted: true,
+  attachNativeRuntime: vi.fn(),
+  registerContext: vi.fn(),
+  loadNativeApprovalSdk: vi.fn(),
 }));
 vi.mock('../src/gateway/qqbot-gateway.js', () => ({
   QQBotGateway: class {
@@ -38,14 +42,23 @@ vi.mock('../src/outbound/outbound-service.js', () => ({
 vi.mock('../src/features/credential-backup.js', () => ({ saveCredentialBackup: vi.fn() }));
 vi.mock('../src/features/update-checker.js', () => ({ triggerUpdateCheck: vi.fn() }));
 vi.mock('../src/features/approval-handler.js', () => ({
-  QQBotApprovalHandler: class { start = f.approvalStart; stop = f.approvalStop; },
+  QQBotApprovalHandler: class {
+    start = f.approvalStart;
+    stop = f.approvalStop;
+    attachNativeRuntime = f.attachNativeRuntime;
+    isStarted = f.approvalStarted;
+  },
   registerApprovalHandler: (id: string, handler: unknown) => f.handlers.set(id, handler),
   getApprovalHandler: (id: string) => f.handlers.get(id),
   unregisterApprovalHandler: (id: string) => f.handlers.delete(id),
 }));
+// 默认模拟不支持原生审批的旧宿主
+vi.mock('../src/adapter/gateway.js', () => ({
+  loadNativeApprovalSdk: f.loadNativeApprovalSdk,
+}));
 import { FEATURES_DRAIN_TIMEOUT_MS, runAccountGateway, stopAccountGracefully } from '../src/gateway/lifecycle.js';
 
-function fixture() {
+function fixture(extra: Partial<StartAccountContext> = {}) {
   let status: Record<string, unknown> = { running: true, connected: false, lastError: 'old failure' };
   const ctx: StartAccountContext = {
     account: { accountId: 'default', appId: 'synthetic', clientSecret: 'synthetic', enabled: true, secretSource: 'config', markdownSupport: true, userAgentSuffix: '', processingTimeoutMs: 0, config: {} },
@@ -53,13 +66,20 @@ function fixture() {
     abortSignal: new AbortController().signal,
     getStatus: () => status,
     setStatus: (next) => { status = { ...status, ...next }; },
+    ...extra,
   };
   const run = runAccountGateway(ctx);
   // runAccountGateway yields once before starting the gateway; give it time to install the callbacks.
   const started = (async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); })();
   return { run, getStatus: ctx.getStatus, started };
 }
-beforeEach(() => { vi.clearAllMocks(); f.gateways.clear(); f.handlers.clear(); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  f.loadNativeApprovalSdk.mockReturnValue(null);
+  f.approvalStarted = true;
+  f.gateways.clear();
+  f.handlers.clear();
+});
 afterEach(() => { f.finish?.(); vi.useRealTimers(); });
 
 describe('account transport lifecycle', () => {
@@ -142,6 +162,52 @@ describe('account transport lifecycle', () => {
     f.gateways.set('default', replacement);
     finishStop(); await stopping;
     expect(f.gateways.get('default')).toBe(replacement);
+    f.finish!(); await run;
+  });
+
+  it('hands the native approval context registration to the account handler', async () => {
+    const lease = { dispose: vi.fn() };
+    f.registerContext.mockReturnValue(lease);
+    f.loadNativeApprovalSdk.mockReturnValueOnce({ capability: 'approval.native' });
+    const abortController = new AbortController();
+    const { run, started } = fixture({ channelRuntime: { runtimeContexts: { register: f.registerContext } }, abortSignal: abortController.signal });
+    await started;
+    f.callbacks!.onReady!();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    expect(f.registerContext).toHaveBeenCalledWith({
+      channelId: 'qqbot',
+      accountId: 'default',
+      capability: 'approval.native',
+      context: { accountId: 'default' },
+      abortSignal: abortController.signal,
+    });
+    expect(f.attachNativeRuntime).toHaveBeenLastCalledWith(lease);
+
+    f.finish!(); await run;
+    expect(f.approvalStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not register a native approval context on hosts without native approval support', async () => {
+    const { run, started } = fixture({ channelRuntime: { runtimeContexts: { register: f.registerContext } } });
+    await started;
+    f.callbacks!.onReady!();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    expect(f.registerContext).not.toHaveBeenCalled();
+    expect(f.attachNativeRuntime).toHaveBeenLastCalledWith(null);
+    f.finish!(); await run;
+  });
+
+  it('does not register a native approval context when the approval handler failed to start', async () => {
+    f.approvalStarted = false;
+    const { run, started } = fixture({ channelRuntime: { runtimeContexts: { register: f.registerContext } } });
+    await started;
+    f.callbacks!.onReady!();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    expect(f.registerContext).not.toHaveBeenCalled();
+    expect(f.attachNativeRuntime).not.toHaveBeenCalled();
     f.finish!(); await run;
   });
 });

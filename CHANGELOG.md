@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
 - Inbound messages are deduplicated for 24 hours in the plugin state directory, so a message redelivered by QQ or replayed after a restart is handled once. If the dedupe store is unavailable, messages are processed as before.
 - The plugin declares voice replies to the host (text-to-speech sent as a QQ voice message).
+- On hosts with native approval support, OpenClaw change approvals (system-agent approvals, for example a config change) arrive in QQ as a card with "Allow once" / "Deny" buttons, as in the built-in channels. The host hands exec, plugin and system-agent approvals to the plugin and stops forwarding the plain-text reminder while the account's approval handler is running. Older hosts are unchanged.
 
 ### Changed
 
@@ -45,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - When QQ rejects an expired `msg_id` (HTTP 400, `msg_id invalid or unauthorized`), the reply is now resent once as a proactive message and the id is no longer used for passive replies.
 - A text-to-speech reply could be sent as an image instead of a voice message. It is now sent as a voice message.
 - A QQ send that failed was reported to the host as delivered. It is now reported as not visible, so the host can fall back, and text that failed to send is no longer treated as already sent.
+- The approval card always showed an "Always allow" button, even when the host rejects that decision (for example with `ask=always`), so tapping it failed. The card now shows only the decisions the host accepts.
 
 ---
 
