@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - When QQ rejects an expired `msg_id` (HTTP 400, `msg_id invalid or unauthorized`), the reply is now resent once as a proactive message and the id is no longer used for passive replies.
 - A text-to-speech reply could be sent as an image instead of a voice message. It is now sent as a voice message.
 - A QQ send that failed was reported to the host as delivered. It is now reported as not visible, so the host can fall back, and text that failed to send is no longer treated as already sent.
+- The approval card always showed an "Always allow" button, even when the host rejects that decision (for example with `ask=always`), so tapping it failed. The card now shows only the decisions the host accepts.
 
 ---
 

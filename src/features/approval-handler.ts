@@ -130,42 +130,79 @@ function buildPluginApprovalText(request: PluginApprovalRequest): string {
   return lines.join("\n");
 }
 
+export type ApprovalDecision = 'allow-once' | 'allow-always' | 'deny';
+
+const ALL_DECISIONS: readonly ApprovalDecision[] = ['allow-once', 'allow-always', 'deny'];
+
+function readDecisionList(value: unknown): ApprovalDecision[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return ALL_DECISIONS.filter((decision) => value.includes(decision));
+}
+
+/**
+ * 按宿主的规则算出这次审批可用的决策，顺序固定
+ *
+ * 宿主收到不在其中的决策会拒绝，例如执行审批 ask=always 时的“始终允许”；“拒绝”始终可用。
+ */
+export function resolveApprovalDecisions(
+  kind: 'exec' | 'plugin',
+  detail: unknown
+): ApprovalDecision[] {
+  const info = (detail ?? {}) as Record<string, unknown>;
+  const declared = readDecisionList(info.allowedDecisions);
+  let decisions = declared.length > 0 ? declared : [...ALL_DECISIONS];
+
+  if (kind === 'exec') {
+    // 与宿主一致：执行审批只有“始终允许”可能不可用
+    const alwaysUnavailable =
+      info.ask === 'always' || readDecisionList(info.unavailableDecisions).includes('allow-always');
+    if (alwaysUnavailable) {
+      decisions = decisions.filter((decision) => decision !== 'allow-always');
+    }
+  }
+  if (!decisions.includes('deny')) {
+    decisions.push('deny');
+  }
+
+  return decisions;
+}
+
+const BUTTON_SPECS: Record<ApprovalDecision, { id: string; label: string; visitedLabel: string; style: 0 | 1 }> = {
+  'allow-once': { id: 'allow', label: '✅ 允许一次', visitedLabel: '已允许', style: 1 },
+  'allow-always': { id: 'always', label: '⭐ 始终允许', visitedLabel: '已始终允许', style: 1 },
+  deny: { id: 'deny', label: '❌ 拒绝', visitedLabel: '已拒绝', style: 0 },
+};
+
 /**
  * Inline Keyboard（内嵌回调型按钮）
  * type=1(Callback)：点击触发 INTERACTION_CREATE，button_data = data 字段
- * group_id 相同 → 点一个后其余变灰（三选一语义）
+ * group_id 相同 → 点一个后其余变灰（多选一语义）
  * click_limit=1 → 每人只能点一次
  * permission.type=2 → 所有人可操作
  */
-function buildApprovalKeyboard(approvalId: string): InlineKeyboard {
-  const makeBtn = (
-    id: string,
-    label: string,
-    visitedLabel: string,
-    data: string,
-    style: 0 | 1
-  ): KeyboardButton => ({
-    id,
-    render_data: { label, visited_label: visitedLabel, style },
-    action: {
-      type: 1,
-      data,
-      permission: { type: 2 },
-      click_limit: 1,
-    },
-    group_id: "approval",
-  });
+export function buildApprovalKeyboard(
+  approvalId: string,
+  decisions: readonly ApprovalDecision[]
+): InlineKeyboard {
+  const makeBtn = (decision: ApprovalDecision): KeyboardButton => {
+    const spec = BUTTON_SPECS[decision];
+    return {
+      id: spec.id,
+      render_data: { label: spec.label, visited_label: spec.visitedLabel, style: spec.style },
+      action: {
+        type: 1,
+        data: `approve:${approvalId}:${decision}`,
+        permission: { type: 2 },
+        click_limit: 1,
+      },
+      group_id: 'approval',
+    };
+  };
   return {
     content: {
-      rows: [
-        {
-          buttons: [
-            makeBtn("allow",  "✅ 允许一次", "已允许",    `approve:${approvalId}:allow-once`,  1),
-            makeBtn("always", "⭐ 始终允许", "已始终允许", `approve:${approvalId}:allow-always`, 1),
-            makeBtn("deny",   "❌ 拒绝",     "已拒绝",    `approve:${approvalId}:deny`,         0),
-          ],
-        },
-      ],
+      rows: [{ buttons: ALL_DECISIONS.filter((d) => decisions.includes(d)).map(makeBtn) }],
     },
   };
 }
@@ -355,7 +392,10 @@ export class QQBotApprovalHandler {
       ? buildPluginApprovalText(request as PluginApprovalRequest)
       : buildExecApprovalText(request as ExecApprovalRequest);
 
-    const keyboard = buildApprovalKeyboard(request.id);
+    const keyboard = buildApprovalKeyboard(
+      request.id,
+      resolveApprovalDecisions(kind, request.request)
+    );
 
     const timeoutMs = kind === "plugin"
       ? ((request as PluginApprovalRequest).request.timeoutMs ?? 120_000)
