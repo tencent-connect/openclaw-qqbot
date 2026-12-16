@@ -40,6 +40,7 @@ const execDecisionCases: DecisionCase[] = [
   { name: '宿主标记“始终允许”不可用', detail: { unavailableDecisions: [ALLOW_ALWAYS] }, expected: [ALLOW_ONCE, DENY] },
   { name: 'ask 为 always 且宿主标记不可用', detail: { ask: 'always', unavailableDecisions: [ALLOW_ALWAYS] }, expected: [ALLOW_ONCE, DENY] },
   { name: '请求直接给出了可用决策', detail: { allowedDecisions: [ALLOW_ONCE, DENY] }, expected: [ALLOW_ONCE, DENY] },
+  { name: '请求给出了空的可用决策', detail: { allowedDecisions: [] }, expected: [DENY] },
   { name: '可用决策不是数组', detail: { allowedDecisions: ALLOW_ONCE }, expected: ALL_DECISIONS },
   { name: '不可用决策不是数组', detail: { unavailableDecisions: ALLOW_ALWAYS }, expected: ALL_DECISIONS },
   { name: '宿主把“拒绝”标为不可用', detail: { unavailableDecisions: [DENY] }, expected: ALL_DECISIONS },
@@ -49,7 +50,8 @@ const execDecisionCases: DecisionCase[] = [
 
 const pluginDecisionCases: DecisionCase[] = [
   { name: '没有声明可用决策', detail: undefined, expected: ALL_DECISIONS },
-  { name: '声明的列表里有无效值', detail: { allowedDecisions: ['bogus'] }, expected: ALL_DECISIONS },
+  { name: '声明的列表里有无效值', detail: { allowedDecisions: ['bogus'] }, expected: [DENY] },
+  { name: '声明了空的列表', detail: { allowedDecisions: [] }, expected: [DENY] },
   { name: '声明里没有“拒绝”', detail: { allowedDecisions: [ALLOW_ONCE, ALLOW_ALWAYS] }, expected: ALL_DECISIONS },
   { name: '只声明了“始终允许”', detail: { allowedDecisions: [ALLOW_ALWAYS] }, expected: [ALLOW_ALWAYS, DENY] },
   { name: '只声明了“拒绝”', detail: { allowedDecisions: [DENY] }, expected: [DENY] },

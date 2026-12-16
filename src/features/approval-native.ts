@@ -101,7 +101,7 @@ export function createQQBotApprovalNativeRuntime(): QQBotApprovalNativeRuntime {
         );
       },
       onFinalized: ({ context, request }) => {
-        resolveHandler(context)?.forget(request.id);
+        resolveHandler(context)?.finish(request.id);
       },
     },
   };

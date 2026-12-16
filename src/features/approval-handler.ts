@@ -117,6 +117,9 @@ type PendingEntry = {
 /** 系统智能体审批只接受这两种决策 */
 const SYSTEM_AGENT_DECISIONS: readonly ApprovalDecision[] = ['allow-once', 'deny'];
 
+/** 已结束审批的记录保留多久；只需覆盖事件路径的 2 秒延迟，过期记录在下一次登记时清除 */
+const FINISHED_RETENTION_MS = 60_000;
+
 // ─── 辅助函数 ───────────────────────────────────────────────
 
 function toShortId(approvalId: string): string {
@@ -188,18 +191,19 @@ function readDecisionList(value: unknown): ApprovalDecision[] {
  * 按宿主的规则算出这次审批可用的决策，顺序固定
  *
  * 宿主收到不在其中的决策会拒绝，例如执行审批 ask=always 时的“始终允许”；“拒绝”始终可用。
+ * 宿主明确给出了可用决策列表时只认这个列表，空列表或全是未知值时只剩“拒绝”；
+ * 没有这个字段时才用默认值。
  */
 export function resolveApprovalDecisions(
   kind: ApprovalKind,
   detail: unknown
 ): ApprovalDecision[] {
   const info = (detail ?? {}) as Record<string, unknown>;
-  const declared = readDecisionList(info.allowedDecisions);
   // 系统智能体审批没有“始终允许”
-  let decisions =
-    declared.length > 0
-      ? declared
-      : kind === 'system-agent' ? [...SYSTEM_AGENT_DECISIONS] : [...ALL_DECISIONS];
+  const defaults = kind === 'system-agent' ? SYSTEM_AGENT_DECISIONS : ALL_DECISIONS;
+  let decisions = Array.isArray(info.allowedDecisions)
+    ? readDecisionList(info.allowedDecisions)
+    : [...defaults];
 
   if (kind === 'exec') {
     // 与宿主一致：执行审批只有“始终允许”可能不可用
@@ -318,6 +322,8 @@ export class QQBotApprovalHandler {
   private started = false;
   private connected = false;
   private nativeLease: { dispose: () => void } | null = null;
+  /** 已结束的审批和结束时刻，用于拦住延迟中的补发 */
+  private finished = new Map<string, number>();
 
   constructor(opts: QQBotApprovalHandlerOpts) {
     this.opts = opts;
@@ -374,6 +380,7 @@ export class QQBotApprovalHandler {
     for (const entry of this.pending.values()) clearTimeout(entry.timeoutId);
     this.pending.clear();
     this.requestCache.clear();
+    this.finished.clear();
     await this.gatewayClient?.stop();
     this.gatewayClient = null;
     this.opts.log?.debug(`[qqbot:${this.opts.accountId}] approval-handler: stopped`);
@@ -425,6 +432,21 @@ export class QQBotApprovalHandler {
     clearTimeout(entry.timeoutId);
     this.pending.delete(approvalId);
     this.requestCache.delete(approvalId);
+  }
+
+  /** 记住已经结束的审批，延迟中的发卡不再补发；登记时顺带清掉过期的记录 */
+  private markFinished(approvalId: string): void {
+    const now = Date.now();
+    for (const [id, finishedAt] of this.finished) {
+      if (now - finishedAt >= FINISHED_RETENTION_MS) this.finished.delete(id);
+    }
+    this.finished.set(approvalId, now);
+  }
+
+  /** 审批已结束（已决定、过期或宿主收尾）：清除状态，并让延迟中的发卡不再补发 */
+  finish(approvalId: string): void {
+    this.forget(approvalId);
+    this.markFinished(approvalId);
   }
 
   /**
@@ -522,7 +544,7 @@ export class QQBotApprovalHandler {
         this.opts.log?.info?.(
           `[qqbot:${this.opts.accountId}] approval-handler: ${fullId} already resolved; ${decision} was not applied (method=${method})`
         );
-        this.forget(fullId);
+        this.finish(fullId);
         return true;
       }
       this.opts.log?.debug(`[qqbot:${this.opts.accountId}] approval-handler: RPC success ${toShortId(fullId)} → ${decision} (method=${method})`);
@@ -571,7 +593,8 @@ export class QQBotApprovalHandler {
     // 短暂延迟，确保框架侧 waitDecision 已就绪，避免时序竞争
     await new Promise((r) => setTimeout(r, 2000));
 
-    if (!this.started) return;
+    // 延迟期间审批已经被决定或过期，卡片已经没有用
+    if (!this.started || this.finished.has(request.id)) return;
 
     try {
       await this.deliverOnce(request, kind, target);
@@ -588,12 +611,12 @@ export class QQBotApprovalHandler {
     );
 
     // 框架 Forwarder 负责发送 resolved 通知（已通过 buildResolvedPayload=null 抑制），此处不重复发送
-    this.forget(resolved.id);
+    this.finish(resolved.id);
   }
 
   private handleTimeout(approvalId: string): void {
     if (!this.pending.has(approvalId)) return;
-    this.forget(approvalId);
+    this.finish(approvalId);
     this.opts.log?.info(`[qqbot:${this.opts.accountId}] approval-handler: timeout ${toShortId(approvalId)}`);
     // 超时由框架处理，此处仅清理状态，不重复发消息
   }

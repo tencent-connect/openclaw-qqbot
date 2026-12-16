@@ -147,6 +147,8 @@ describe('系统智能体审批', () => {
   it('可用决策固定为“允许一次”和“拒绝”', () => {
     expect(resolveApprovalDecisions('system-agent', undefined)).toEqual(['allow-once', 'deny']);
     expect(resolveApprovalDecisions('system-agent', { allowedDecisions: ['allow-once', 'deny'] })).toEqual(['allow-once', 'deny']);
+    // 宿主明确给出空列表时只保留“拒绝”
+    expect(resolveApprovalDecisions('system-agent', { allowedDecisions: [] })).toEqual(['deny']);
   });
 
   it('卡片包含变更说明和两个按钮', () => {
@@ -284,6 +286,8 @@ describe('宿主原生投递路径', () => {
     );
 
     const nativeDelivery = deliverNative(runtime, request, 'exec');
+    // 拒绝发生在断言之前，先挂处理器避免被记为未处理拒绝
+    nativeDelivery.catch(() => {});
     f.onEvent!({ event: 'exec.approval.requested', payload: request });
     await vi.advanceTimersByTimeAsync(2_000);
     // 事件路径的 2 秒延迟已到，但原生路径还在发送，此时不重复发卡
@@ -326,6 +330,73 @@ describe('宿主原生投递路径', () => {
 
     runtime.observe.onFinalized!({ ...context, request, approvalKind: 'exec', phase: 'resolved' });
     expect(handler.hasShortId(UUID.slice(0, 8))).toBe(false);
+  });
+
+  it('审批在事件路径的 2 秒延迟内被决定后，不再补发卡片', async () => {
+    const runtime = createQQBotApprovalNativeRuntime();
+    await startedHandler();
+    const request = execRequest();
+    await deliverNative(runtime, request, 'exec');
+    f.onEvent!({ event: 'exec.approval.requested', payload: request });
+    // 用户在延迟结束前点了卡片上的按钮
+    f.onEvent!({ event: 'exec.approval.resolved', payload: { id: EXEC_ID, decision: 'allow-once' } });
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(sentCards()).toHaveLength(1);
+  });
+
+  it('已结束的记录只保留一段时间，过期后在下一次登记时清除', async () => {
+    await startedHandler();
+    f.onEvent!({ event: 'exec.approval.resolved', payload: { id: EXEC_ID, decision: 'deny' } });
+    // 保留时长是 60 秒
+    await vi.advanceTimersByTimeAsync(61_000);
+    f.onEvent!({ event: 'exec.approval.resolved', payload: { id: 'exec:99999999-8888-7777-6666-555555555555', decision: 'deny' } });
+    f.onEvent!({ event: 'exec.approval.requested', payload: execRequest() });
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(sentCards()).toHaveLength(1);
+  });
+
+  it('宿主收尾原生审批后，事件路径不再补发卡片', async () => {
+    const runtime = createQQBotApprovalNativeRuntime();
+    await startedHandler();
+    const request = execRequest();
+    await deliverNative(runtime, request, 'exec');
+    runtime.observe.onFinalized!({ ...context, request, approvalKind: 'exec', phase: 'resolved' });
+    f.onEvent!({ event: 'exec.approval.requested', payload: request });
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(sentCards()).toHaveLength(1);
+  });
+
+  it('点按钮时宿主告知审批已结束，事件路径不再补发卡片', async () => {
+    const runtime = createQQBotApprovalNativeRuntime();
+    const handler = await startedHandler();
+    const request = execRequest();
+    await deliverNative(runtime, request, 'exec');
+    f.onEvent!({ event: 'exec.approval.requested', payload: request });
+    f.request.mockResolvedValueOnce({ applied: false });
+    await handler.resolveApproval(EXEC_ID, 'allow-once');
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(sentCards()).toHaveLength(1);
+  });
+
+  it('审批过期后，事件路径不再补发卡片', async () => {
+    const runtime = createQQBotApprovalNativeRuntime();
+    await startedHandler();
+    const request = { ...execRequest(), expiresAtMs: Date.now() + 1_000 };
+    await deliverNative(runtime, request, 'exec');
+    await vi.advanceTimersByTimeAsync(3_000);
+    f.onEvent!({ event: 'exec.approval.requested', payload: request });
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(sentCards()).toHaveLength(1);
   });
 
   it('账号的处理器已注销时不再发卡', async () => {
