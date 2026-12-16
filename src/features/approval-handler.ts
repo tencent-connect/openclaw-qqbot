@@ -1,9 +1,12 @@
 /**
  * QQBot Approval Handler
  *
- * 监听 Gateway 的 exec/plugin approval 事件，
+ * 监听 Gateway 的 exec/plugin/system-agent approval 事件，
  * 直接调用 QQ API 发送带 Inline Keyboard 的审批消息。
  * 参考 DiscordExecApprovalHandler 的实现模式。
+ *
+ * 新版宿主会把审批请求直接交给插件发卡（原生审批，见 approval-native.ts），
+ * 事件路径只作为宿主没有接手时的补充；两条路径按审批 ID 去重。
  *
  * 兼容性：gateway-runtime / approval-runtime 模块在 openclaw < 3.22 上不存在，
  * 使用动态 import 避免插件整体加载失败，旧版框架上审批功能自动降级（不可用）。
@@ -67,6 +70,24 @@ interface PluginApprovalResolved {
   [key: string]: unknown;
 }
 
+/** 系统智能体（配置变更等）的审批请求，ID 前缀为 system-agent: */
+interface SystemAgentApprovalRequest {
+  id: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  request: {
+    title: string;
+    description: string;
+    allowedDecisions?: readonly string[];
+    agentId?: string | null;
+    sessionKey?: string | null;
+    turnSourceAccountId?: string | null;
+    turnSourceTo?: string | null;
+    [key: string]: unknown;
+  };
+}
+
+export type AnyApprovalRequest = ExecApprovalRequest | PluginApprovalRequest | SystemAgentApprovalRequest;
 // ─── 类型 ───────────────────────────────────────────────────
 
 export interface QQBotApprovalHandlerOpts {
@@ -78,25 +99,34 @@ export interface QQBotApprovalHandlerOpts {
   log?: PluginLogger;
 }
 
-type ApprovalKind = "exec" | "plugin";
+export type ApprovalKind = 'exec' | 'plugin' | 'system-agent';
 
 type CachedApprovalRequest =
-  | { kind: "exec"; request: ExecApprovalRequest }
-  | { kind: "plugin"; request: PluginApprovalRequest };
+  | { kind: 'exec'; request: ExecApprovalRequest }
+  | { kind: 'plugin'; request: PluginApprovalRequest }
+  | { kind: 'system-agent'; request: SystemAgentApprovalRequest };
+
+export type QQTarget = { type: 'c2c' | 'group'; id: string };
 
 type PendingEntry = {
-  targets: Array<{ type: "c2c" | "group"; id: string }>;
   timeoutId: ReturnType<typeof setTimeout>;
+  /** 发卡结果：完成后卡片已发出，拒绝表示发送失败 */
+  sent: Promise<void>;
 };
+
+/** 系统智能体审批只接受这两种决策 */
+const SYSTEM_AGENT_DECISIONS: readonly ApprovalDecision[] = ['allow-once', 'deny'];
 
 // ─── 辅助函数 ───────────────────────────────────────────────
 
 function toShortId(approvalId: string): string {
-  return approvalId.replace(/^(exec|plugin):/, "").slice(0, 8);
+  return approvalId.replace(/^(exec|plugin|system-agent):/, '').slice(0, 8);
 }
 
 function resolveApprovalKind(approvalId: string): ApprovalKind {
-  return approvalId.startsWith("plugin:") ? "plugin" : "exec";
+  if (approvalId.startsWith('plugin:')) return 'plugin';
+  if (approvalId.startsWith('system-agent:')) return 'system-agent';
+  return 'exec';
 }
 
 function buildExecApprovalText(request: ExecApprovalRequest): string {
@@ -130,6 +160,19 @@ function buildPluginApprovalText(request: PluginApprovalRequest): string {
   return lines.join("\n");
 }
 
+function buildSystemAgentApprovalText(request: SystemAgentApprovalRequest): string {
+  const expiresIn = Math.max(
+    0,
+    Math.round((request.expiresAtMs - Date.now()) / 1000)
+  );
+  const lines: string[] = ["🛠️ OpenClaw 变更需要审批", ""];
+  lines.push(`📋 ${request.request.title}`);
+  if (request.request.description) lines.push(`📝 ${request.request.description}`);
+  if (request.request.agentId) lines.push(`🤖 Agent: ${request.request.agentId}`);
+  lines.push("", `⏱️ 超时: ${expiresIn} 秒`);
+  return lines.join("\n");
+}
+
 export type ApprovalDecision = 'allow-once' | 'allow-always' | 'deny';
 
 const ALL_DECISIONS: readonly ApprovalDecision[] = ['allow-once', 'allow-always', 'deny'];
@@ -147,12 +190,16 @@ function readDecisionList(value: unknown): ApprovalDecision[] {
  * 宿主收到不在其中的决策会拒绝，例如执行审批 ask=always 时的“始终允许”；“拒绝”始终可用。
  */
 export function resolveApprovalDecisions(
-  kind: 'exec' | 'plugin',
+  kind: ApprovalKind,
   detail: unknown
 ): ApprovalDecision[] {
   const info = (detail ?? {}) as Record<string, unknown>;
   const declared = readDecisionList(info.allowedDecisions);
-  let decisions = declared.length > 0 ? declared : [...ALL_DECISIONS];
+  // 系统智能体审批没有“始终允许”
+  let decisions =
+    declared.length > 0
+      ? declared
+      : kind === 'system-agent' ? [...SYSTEM_AGENT_DECISIONS] : [...ALL_DECISIONS];
 
   if (kind === 'exec') {
     // 与宿主一致：执行审批只有“始终允许”可能不可用
@@ -207,18 +254,58 @@ export function buildApprovalKeyboard(
   };
 }
 
-/** 从 sessionKey 或 turnSourceTo 提取投递目标 */
-function resolveTarget(
-  sessionKey: string | null | undefined,
-  turnSourceTo: string | null | undefined
-): { type: "c2c" | "group"; id: string } | null {
-  // 优先从 sessionKey 解析（如 agent:main:qqbot:direct:OPENID）
-  const sk = sessionKey ?? turnSourceTo;
-  if (!sk) return null;
-  const m = sk.match(/qqbot:(c2c|direct|group):([A-F0-9]+)/i);
+/** 审批卡片的文字和按钮；宿主原生路径与插件事件路径共用 */
+export function buildApprovalCard(
+  request: AnyApprovalRequest,
+  kind: ApprovalKind
+): { text: string; keyboard: InlineKeyboard } {
+  const text =
+    kind === "plugin"
+      ? buildPluginApprovalText(request as PluginApprovalRequest)
+      : kind === "system-agent"
+        ? buildSystemAgentApprovalText(request as SystemAgentApprovalRequest)
+        : buildExecApprovalText(request as ExecApprovalRequest);
+  return { text, keyboard: buildApprovalKeyboard(request.id, resolveApprovalDecisions(kind, request.request)) };
+}
+
+/** 审批从发卡到过期的时长 */
+function approvalTimeoutMs(request: AnyApprovalRequest, kind: ApprovalKind): number {
+  if (kind === "plugin") {
+    return (request.request as PluginApprovalRequest["request"]).timeoutMs ?? 120_000;
+  }
+  return Math.max(0, (request as ExecApprovalRequest).expiresAtMs - Date.now());
+}
+
+/** 从 sessionKey 或目标地址里找出 QQ 会话（OpenID 为 32 位十六进制或 UUID）；找不到时返回 null */
+export function parseQQBotTarget(value: string | null | undefined): QQTarget | null {
+  const m = value?.match(/qqbot:(c2c|direct|group):([0-9A-Za-z-]+)/i);
   if (!m) return null;
   const type = m[1]!.toLowerCase() === "group" ? "group" : "c2c";
   return { type, id: m[2]! };
+}
+
+/** 请求对应的 QQ 会话：请求所属的会话，或触发这次操作的会话 */
+export function resolveNativeTarget(request: AnyApprovalRequest): QQTarget | null {
+  return (
+    parseQQBotTarget(request.request.sessionKey) ?? parseQQBotTarget(request.request.turnSourceTo)
+  );
+}
+
+/** 请求是否属于本账号：没有标注账号，或标注的就是本账号 */
+function isOwnRequest(request: AnyApprovalRequest, accountId: string): boolean {
+  const reqAccountId = request.request.turnSourceAccountId?.trim();
+  return !reqAccountId || reqAccountId === accountId;
+}
+
+function cacheRequest(
+  request: AnyApprovalRequest,
+  kind: ApprovalKind
+): CachedApprovalRequest {
+  return kind === "plugin"
+    ? { kind: "plugin", request: request as PluginApprovalRequest }
+    : kind === "system-agent"
+      ? { kind: "system-agent", request: request as SystemAgentApprovalRequest }
+      : { kind: "exec", request: request as ExecApprovalRequest };
 }
 
 // ─── Handler 类 ──────────────────────────────────────────────
@@ -230,6 +317,7 @@ export class QQBotApprovalHandler {
   private opts: QQBotApprovalHandlerOpts;
   private started = false;
   private connected = false;
+  private nativeLease: { dispose: () => void } | null = null;
 
   constructor(opts: QQBotApprovalHandlerOpts) {
     this.opts = opts;
@@ -273,9 +361,16 @@ export class QQBotApprovalHandler {
     }
   }
 
+  /** 持有宿主原生审批上下文的登记，随处理器停止一起释放 */
+  attachNativeRuntime(lease: { dispose: () => void } | null): void {
+    this.nativeLease?.dispose();
+    this.nativeLease = lease;
+  }
+
   async stop(): Promise<void> {
-    if (!this.started) return;
     this.started = false;
+    this.nativeLease?.dispose();
+    this.nativeLease = null;
     for (const entry of this.pending.values()) clearTimeout(entry.timeoutId);
     this.pending.clear();
     this.requestCache.clear();
@@ -287,6 +382,9 @@ export class QQBotApprovalHandler {
   /** gateway 是否已建立连接 */
   get isConnected(): boolean { return this.connected; }
 
+  /** 处理器是否在运行 */
+  get isStarted(): boolean { return this.started; }
+
   /** 检查是否有指定 shortId 对应的 pending 审批 */
   hasShortId(shortId: string): boolean {
     for (const id of this.pending.keys()) {
@@ -295,17 +393,96 @@ export class QQBotApprovalHandler {
     return false;
   }
 
+  /** 宿主原生路径是否该处理这个请求：属于本账号，且能找到发卡的 QQ 会话 */
+  shouldHandleNative(request: AnyApprovalRequest): boolean {
+    if (!this.started || !isOwnRequest(request, this.opts.accountId)) return false;
+    return resolveNativeTarget(request) !== null;
+  }
+
+  /**
+   * 宿主原生路径发卡。同一审批只发一张卡：已在发送或已发出的直接沿用上一次的结果，
+   * 发送失败则抛出，由宿主记录。
+   */
+  async deliverNative(
+    request: AnyApprovalRequest,
+    kind: ApprovalKind,
+    target: QQTarget
+  ): Promise<QQTarget | null> {
+    if (!this.started) return null;
+    await this.deliverOnce(request, kind, target);
+    return target;
+  }
+
+  /** 宿主原生路径的发卡失败记录 */
+  reportNativeError(message: string): void {
+    this.opts.log?.error(`[qqbot:${this.opts.accountId}] approval-handler: ${message}`);
+  }
+
+  /** 审批结束（已决定或过期）后清除它的状态 */
+  forget(approvalId: string): void {
+    const entry = this.pending.get(approvalId);
+    if (!entry) return;
+    clearTimeout(entry.timeoutId);
+    this.pending.delete(approvalId);
+    this.requestCache.delete(approvalId);
+  }
+
+  /**
+   * 保证同一审批只发出一张卡。已有发送在进行或已完成时等待它的结果：
+   * 成功就沿用，失败则由调用方自己发一次。
+   */
+  private async deliverOnce(
+    request: AnyApprovalRequest,
+    kind: ApprovalKind,
+    target: QQTarget
+  ): Promise<void> {
+    const existing = this.pending.get(request.id);
+    if (existing) {
+      try {
+        await existing.sent;
+        return;
+      } catch {
+        // 上一次发送失败，占位已释放，下面重发
+      }
+    }
+    await this.reserve(request, kind, target).sent;
+  }
+
+  /** 占位并开始发卡；发送失败时释放占位 */
+  private reserve(request: AnyApprovalRequest, kind: ApprovalKind, target: QQTarget): PendingEntry {
+    this.requestCache.set(request.id, cacheRequest(request, kind));
+    const timeoutId = setTimeout(() => {
+      this.handleTimeout(request.id);
+    }, approvalTimeoutMs(request, kind) + 2_000);
+    const entry: PendingEntry = { timeoutId, sent: this.sendCard(request, kind, target) };
+    entry.sent.catch(() => {
+      if (this.pending.get(request.id) === entry) this.forget(request.id);
+    });
+    this.pending.set(request.id, entry);
+    return entry;
+  }
+
+  private async sendCard(request: AnyApprovalRequest, kind: ApprovalKind, target: QQTarget): Promise<void> {
+    const { log, accountId } = this.opts;
+    const shortId = toShortId(request.id);
+    const { text, keyboard } = buildApprovalCard(request, kind);
+    log?.info(`[qqbot:${accountId}] approval-handler: sending ${kind} approval ${shortId} to ${target.type}:${target.id}`);
+    const bot = getBotForAccount(accountId);
+    await bot.sendTextWithKeyboard({ scope: target.type, targetId: target.id }, text, keyboard as any);
+    log?.info(`[qqbot:${accountId}] approval-handler: sent ${kind} approval ${shortId}`);
+  }
+
   /** 解析审批请求（供 Interaction 回调或 /approve 命令调用） */
   async resolveApproval(
     approvalId: string,
-    decision: "allow-once" | "allow-always" | "deny"
+    decision: ApprovalDecision
   ): Promise<boolean> {
     if (!this.gatewayClient) {
       this.opts.log?.warn(`[qqbot:${this.opts.accountId}] approval-handler: resolve ignored ${approvalId} → gatewayClient not ready`);
       return false;
     }
 
-    // 查找完整 ID：支持完整 ID（exec:uuid / plugin:uuid）、纯 UUID、或 shortId（8位）
+    // 查找完整 ID：支持完整 ID（exec:uuid / plugin:uuid / system-agent:uuid）、纯 UUID、或 shortId（8位）
     let fullId = approvalId;
     if (this.pending.has(approvalId)) {
       fullId = approvalId;
@@ -314,27 +491,40 @@ export class QQBotApprovalHandler {
       for (const id of this.pending.keys()) {
         if (id === approvalId) { fullId = id; break; }
         // 纯 UUID 匹配：pending key 的 uuid 部分等于传入值
-        if (id.replace(/^(exec|plugin):/, "") === approvalId) { fullId = id; break; }
+        if (id.replace(/^(exec|plugin|system-agent):/, "") === approvalId) { fullId = id; break; }
         // shortId 匹配
         if (toShortId(id) === approvalId) { fullId = id; break; }
       }
       // 也在 requestCache 中查找（handleResolved 可能已清除 pending）
       if (fullId === approvalId && !this.requestCache.has(approvalId)) {
         for (const id of this.requestCache.keys()) {
-          if (id.replace(/^(exec|plugin):/, "") === approvalId) { fullId = id; break; }
+          if (id.replace(/^(exec|plugin|system-agent):/, "") === approvalId) { fullId = id; break; }
         }
       }
     }
 
     const kind = resolveApprovalKind(fullId);
-    const method = kind === "plugin" ? "plugin.approval.resolve" : "exec.approval.resolve";
+    // 系统智能体审批由宿主统一的方法提交，需要带上审批类型
+    const method = kind === "plugin" ? "plugin.approval.resolve" : kind === "system-agent" ? "approval.resolve" : "exec.approval.resolve";
+    const params =
+      kind === "system-agent"
+        ? { id: fullId, kind: "system-agent", decision }
+        : { id: fullId, decision };
     const isPending = this.pending.has(fullId);
     const isCached = this.requestCache.has(fullId);
 
     this.opts.log?.debug?.(`[qqbot:${this.opts.accountId}] approval-handler: resolving ${fullId} (input=${approvalId}) kind=${kind} → ${decision}, pending=${isPending}, cached=${isCached}`);
 
     try {
-      await this.gatewayClient.request(method, { id: fullId, decision });
+      const result = (await this.gatewayClient.request(method, params)) as { applied?: unknown } | null;
+      // 宿主对已结束的审批返回 applied=false：这次决定没有生效，之后也不会再有 resolved 事件
+      if (result && typeof result === "object" && result.applied === false) {
+        this.opts.log?.info?.(
+          `[qqbot:${this.opts.accountId}] approval-handler: ${fullId} already resolved; ${decision} was not applied (method=${method})`
+        );
+        this.forget(fullId);
+        return true;
+      }
       this.opts.log?.debug(`[qqbot:${this.opts.accountId}] approval-handler: RPC success ${toShortId(fullId)} → ${decision} (method=${method})`);
       return true;
     } catch (err) {
@@ -348,110 +538,63 @@ export class QQBotApprovalHandler {
       void this.handleRequested(evt.payload as ExecApprovalRequest, "exec");
     } else if (evt.event === "plugin.approval.requested") {
       void this.handleRequested(evt.payload as PluginApprovalRequest, "plugin");
-    } else if (evt.event === "exec.approval.resolved") {
+    } else if (evt.event === "openclaw.approval.requested") {
+      void this.handleRequested(evt.payload as SystemAgentApprovalRequest, "system-agent");
+    } else if (
+      evt.event === "exec.approval.resolved" ||
+      evt.event === "plugin.approval.resolved" ||
+      evt.event === "openclaw.approval.resolved"
+    ) {
       void this.handleResolved(evt.payload as ExecApprovalResolved);
-    } else if (evt.event === "plugin.approval.resolved") {
-      void this.handleResolved(evt.payload as PluginApprovalResolved);
     }
   }
 
-  private async handleRequested(
-    request: ExecApprovalRequest | PluginApprovalRequest,
-    kind: ApprovalKind
-  ): Promise<void> {
-    const { log, appId, clientSecret, accountId } = this.opts;
+  private async handleRequested(request: AnyApprovalRequest, kind: ApprovalKind): Promise<void> {
+    const { log, accountId } = this.opts;
     const shortId = toShortId(request.id);
 
-    // 只处理本账号的请求
-    const reqAccountId = (request.request as any).turnSourceAccountId?.trim();
-    if (reqAccountId && reqAccountId !== accountId) {
+    if (!isOwnRequest(request, accountId)) {
+      const reqAccountId = request.request.turnSourceAccountId;
       log?.debug?.(`[qqbot:${accountId}] approval-handler: ${kind} ${shortId} ignored → account mismatch (req=${reqAccountId})`);
       return;
     }
 
-    // 解析投递目标
-    const sessionKey = (request.request as any).sessionKey;
-    const turnSourceTo = (request.request as any).turnSourceTo;
-    const target = resolveTarget(sessionKey, turnSourceTo);
+    const target = resolveNativeTarget(request);
     if (!target) {
-      log?.info(`[qqbot:${accountId}] approval-handler: no QQ target for ${shortId} (session=${sessionKey})`);
+      log?.info(`[qqbot:${accountId}] approval-handler: no QQ target for ${shortId} (session=${request.request.sessionKey})`);
       return;
     }
 
     // 缓存请求
-    this.requestCache.set(
-      request.id,
-      kind === "plugin"
-        ? { kind: "plugin", request: request as PluginApprovalRequest }
-        : { kind: "exec", request: request as ExecApprovalRequest }
-    );
-
-    log?.info(`[qqbot:${accountId}] approval-handler: sending ${kind} approval ${shortId} to ${target.type}:${target.id}`);
-
-    const text = kind === "plugin"
-      ? buildPluginApprovalText(request as PluginApprovalRequest)
-      : buildExecApprovalText(request as ExecApprovalRequest);
-
-    const keyboard = buildApprovalKeyboard(
-      request.id,
-      resolveApprovalDecisions(kind, request.request)
-    );
-
-    const timeoutMs = kind === "plugin"
-      ? ((request as PluginApprovalRequest).request.timeoutMs ?? 120_000)
-      : Math.max(0, (request as ExecApprovalRequest).expiresAtMs - Date.now());
+    this.requestCache.set(request.id, cacheRequest(request, kind));
 
     // 短暂延迟，确保框架侧 waitDecision 已就绪，避免时序竞争
     await new Promise((r) => setTimeout(r, 2000));
 
+    if (!this.started) return;
+
     try {
-      const bot = getBotForAccount(accountId);
-      const target_reply = {
-        scope: target.type as "c2c" | "group",
-        targetId: target.id,
-      };
-      await bot.sendTextWithKeyboard(target_reply, text, keyboard as any);
-      log?.info(`[qqbot:${accountId}] approval-handler: sent ${kind} approval ${shortId}`);
-
-      const timeoutId = setTimeout(() => {
-        this.handleTimeout(request.id, target);
-      }, timeoutMs + 2_000);
-
-      this.pending.set(request.id, { targets: [target], timeoutId });
+      await this.deliverOnce(request, kind, target);
     } catch (err) {
-      this.requestCache.delete(request.id);
       log?.error(`[qqbot:${accountId}] approval-handler: failed to send approval ${shortId}: ${err}`);
     }
   }
 
-  private async handleResolved(
-    resolved: ExecApprovalResolved | PluginApprovalResolved
-  ): Promise<void> {
-    const entry = this.pending.get(resolved.id);
-    const resolvedBy = (resolved as any).resolvedBy ?? "unknown";
-    const kind = resolveApprovalKind(resolved.id);
+  private async handleResolved(resolved: ExecApprovalResolved): Promise<void> {
+    const wasPending = this.pending.has(resolved.id);
 
     this.opts.log?.info(
-      `[qqbot:${this.opts.accountId}] approval-handler: gateway confirmed ${toShortId(resolved.id)} → ${resolved.decision} (kind=${kind}, resolvedBy=${resolvedBy}, wasPending=${!!entry})`
+      `[qqbot:${this.opts.accountId}] approval-handler: gateway confirmed ${toShortId(resolved.id)} → ${resolved.decision} (kind=${resolveApprovalKind(resolved.id)}, resolvedBy=${resolved.resolvedBy ?? "unknown"}, wasPending=${wasPending})`
     );
 
-    if (!entry) return;
-
-    clearTimeout(entry.timeoutId);
-    this.pending.delete(resolved.id);
-    this.requestCache.delete(resolved.id);
     // 框架 Forwarder 负责发送 resolved 通知（已通过 buildResolvedPayload=null 抑制），此处不重复发送
+    this.forget(resolved.id);
   }
 
-  private async handleTimeout(
-    approvalId: string,
-    target: { type: "c2c" | "group"; id: string }
-  ): Promise<void> {
-    const { log, accountId } = this.opts;
+  private handleTimeout(approvalId: string): void {
     if (!this.pending.has(approvalId)) return;
-    this.pending.delete(approvalId);
-    this.requestCache.delete(approvalId);
-    log?.info(`[qqbot:${accountId}] approval-handler: timeout ${toShortId(approvalId)}`);
+    this.forget(approvalId);
+    this.opts.log?.info(`[qqbot:${this.opts.accountId}] approval-handler: timeout ${toShortId(approvalId)}`);
     // 超时由框架处理，此处仅清理状态，不重复发消息
   }
 }

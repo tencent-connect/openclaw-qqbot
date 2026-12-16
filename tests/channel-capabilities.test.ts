@@ -39,6 +39,32 @@ it('不声明话题和表情回应', () => {
   assert.equal(qqbotPlugin.capabilities?.unsend, undefined);
 });
 
+// ── 原生审批 ──
+
+const { loadNativeApprovalSdk } = vi.hoisted(() => ({ loadNativeApprovalSdk: vi.fn() }));
+vi.mock('../src/adapter/gateway.js', () => ({ loadNativeApprovalSdk }));
+
+// 探测结果在模块内缓存，每个用例都重新加载插件声明
+async function loadPluginOnHost(supportsNativeApproval: boolean) {
+  loadNativeApprovalSdk.mockReturnValue(supportsNativeApproval ? { capability: 'approval.native' } : null);
+  vi.resetModules();
+  const { qqbotPlugin } = await import('../src/channel.js');
+  return qqbotPlugin as Record<string, any>;
+}
+
+it('旧宿主上不声明原生审批能力', async () => {
+  const plugin = await loadPluginOnHost(false);
+  assert.equal(plugin.approvalCapability, undefined);
+});
+
+it('宿主支持原生审批时声明审批能力：由插件发卡，卡片发到触发审批的会话', async () => {
+  const plugin = await loadPluginOnHost(true);
+  const capability = plugin.approvalCapability;
+  assert.deepEqual(capability.nativeRuntime.eventKinds, ['exec', 'plugin', 'system-agent']);
+  assert.equal(capability.native.describeDeliveryCapabilities().preferredSurface, 'origin');
+  assert.equal(capability.delivery.shouldSuppressForwardingFallback(), true);
+});
+
 // 只捕获插件交给发送层的参数，不真正发送
 const { sendMediaCalls } = vi.hoisted(() => ({
   sendMediaCalls: [] as Array<{ mediaKind?: string }>,

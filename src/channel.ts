@@ -41,6 +41,8 @@ import { sanitizeQQBotText } from './outbound/sanitize.js';
 import { runAccountGateway, logoutAndClearCredentials, stopAccountGracefully } from './gateway/lifecycle.js';
 import { loadCredentialBackup } from './features/credential-backup.js';
 import { isApprovalPayload } from './features/approval-utils.js';
+import { createQQBotApprovalCapability } from './features/approval-native.js';
+import { loadNativeApprovalSdk } from './adapter/gateway.js';
 import { stripMentionText } from './utils/mention.js';
 import {
   authorizeApprovalAction,
@@ -51,6 +53,9 @@ import {
 
 /** QQ Bot 单条消息文本长度上限 */
 export const TEXT_CHUNK_LIMIT = 5000;
+
+/** 探测结果：undefined 表示还没探测，null 表示宿主不支持原生审批 */
+let approvalCapability: ReturnType<typeof createQQBotApprovalCapability> | null | undefined;
 
 // ── GFM 表格检测 ──
 
@@ -327,6 +332,15 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     // 审批权限：仅 allowFrom 显式名单内的用户可批；无显式名单时审批不可用
     authorizeActorAction: (params: ApprovalActionParams) => authorizeApprovalAction(params),
     getActionAvailabilityState: (params: ApprovalAvailabilityParams) => resolveApprovalAvailability(params),
+  },
+
+  // ── 原生审批 ──
+  // 宿主支持时把审批请求直接交给插件发卡；旧宿主上不声明，审批行为与之前一致
+  get approvalCapability() {
+    if (approvalCapability === undefined) {
+      approvalCapability = loadNativeApprovalSdk() ? createQQBotApprovalCapability() : null;
+    }
+    return approvalCapability ?? undefined;
   },
 
   // ── 状态 ──

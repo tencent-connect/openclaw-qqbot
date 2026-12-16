@@ -19,6 +19,7 @@ import { registerGateway, unregisterGateway, getGateway } from '../outbound/outb
 import { saveCredentialBackup, loadCredentialBackup } from '../features/credential-backup.js';
 import { triggerUpdateCheck } from '../features/update-checker.js';
 import { QQBotApprovalHandler, registerApprovalHandler, unregisterApprovalHandler, getApprovalHandler } from '../features/approval-handler.js';
+import { registerNativeApprovalRuntime } from '../features/approval-native.js';
 
 export interface StartAccountContext {
   account: ResolvedQQBotAccount;
@@ -76,7 +77,7 @@ export async function runAccountGateway(ctx: StartAccountContext): Promise<void>
           patch({ running: true, connected: true, lastConnectedAt: Date.now(), lastError: null });
 
           // Features belong to this account lifetime, not each WebSocket resume.
-          features ??= initFeatures(account, cfg, log, isRegistered).catch((e) => {
+          features ??= initFeatures({ account, cfg, log, isRegistered, channelRuntime: ctx.channelRuntime, abortSignal }).catch((e) => {
             log.error(`[qqbot:${account.accountId}] initFeatures error: ${e}`);
           });
         },
@@ -179,12 +180,16 @@ async function settleWithin(promise: Promise<void> | undefined, timeoutMs: numbe
 /**
  * Gateway ready 后初始化各 feature 模块
  */
-async function initFeatures(
-  account: ResolvedQQBotAccount,
-  cfg: any,
-  log: PluginLogger,
-  isRegistered: () => boolean,
-): Promise<void> {
+async function initFeatures(params: {
+  account: ResolvedQQBotAccount;
+  cfg: any;
+  log: PluginLogger;
+  isRegistered: () => boolean;
+  /** 宿主传给 startAccount 的通道运行时，用于登记原生审批上下文 */
+  channelRuntime?: unknown;
+  abortSignal?: AbortSignal;
+}): Promise<void> {
+  const { account, cfg, log, isRegistered, channelRuntime, abortSignal } = params;
   // 1. 版本更新检测（后台预热，fire-and-forget）
   triggerUpdateCheck(log);
 
@@ -209,6 +214,19 @@ async function initFeatures(
     approvalLog.info('registered');
   } catch (e) {
     approvalLog.debug(`not available: ${e}`);
+    return;
+  }
+  if (!isRegistered()) return;
+  // 处理器没有启动时宿主会把它标成禁用且不再重试，所以只在启动后登记
+  const handler = getApprovalHandler(account.accountId);
+  if (!handler?.isStarted) return;
+  try {
+    // 登记后宿主会把本账号的审批请求直接交给插件发卡；旧宿主上不登记
+    handler.attachNativeRuntime(
+      registerNativeApprovalRuntime({ channelRuntime, accountId: account.accountId, abortSignal }),
+    );
+  } catch (e) {
+    approvalLog.warn(`native approval not registered: ${e}`);
   }
 }
 

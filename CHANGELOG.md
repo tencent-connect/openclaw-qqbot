@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
 - Inbound messages are deduplicated for 24 hours in the plugin state directory, so a message redelivered by QQ or replayed after a restart is handled once. If the dedupe store is unavailable, messages are processed as before.
 - The plugin declares voice replies to the host (text-to-speech sent as a QQ voice message).
+- On hosts with native approval support, OpenClaw change approvals (system-agent approvals, for example a config change) arrive in QQ as a card with "Allow once" / "Deny" buttons, as in the built-in channels. The host hands exec, plugin and system-agent approvals to the plugin and stops forwarding the plain-text reminder while the account's approval handler is running. Older hosts are unchanged.
 
 ### Changed
 
