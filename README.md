@@ -658,6 +658,7 @@ STT supports two-level configuration with priority fallback:
 ```
 
 - `provider` — references a key in `models.providers` to inherit `baseUrl` and `apiKey`
+- `model` — defaults to `gpt-transcribe` on `api.openai.com`, `whisper-1` elsewhere
 - Set `enabled: false` to disable
 - When configured, incoming voice messages are automatically converted (SILK→WAV) and transcribed
 

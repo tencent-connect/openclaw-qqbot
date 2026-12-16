@@ -16,6 +16,21 @@ export interface STTConfig {
   model: string;
 }
 
+const OPENAI_API_HOST = 'api.openai.com';
+const OPENAI_DEFAULT_STT_MODEL = 'gpt-transcribe';
+const COMPAT_DEFAULT_STT_MODEL = 'whisper-1';
+
+/** 未配置 model 时的默认模型：OpenAI 的 whisper-1 于 2027-02-26 停用，官方接口改用 gpt-transcribe */
+function defaultSTTModel(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === OPENAI_API_HOST
+      ? OPENAI_DEFAULT_STT_MODEL
+      : COMPAT_DEFAULT_STT_MODEL;
+  } catch {
+    return COMPAT_DEFAULT_STT_MODEL;
+  }
+}
+
 /**
  * 从 OpenClaw 配置中解析 STT 设置
  */
@@ -38,8 +53,8 @@ export function resolveSTTConfig(cfg: Record<string, unknown>): STTConfig | null
     const providerCfg = asRecord(providers?.[providerId]);
     const baseUrl = readString(sttCfg, 'baseUrl') ?? readString(providerCfg, 'baseUrl');
     const apiKey = readString(sttCfg, 'apiKey') ?? readString(providerCfg, 'apiKey');
-    const model = readString(sttCfg, 'model') ?? 'whisper-1';
     if (baseUrl && apiKey) {
+      const model = readString(sttCfg, 'model') ?? defaultSTTModel(baseUrl);
       return { enabled: true, baseUrl: baseUrl.replace(/\/+$/, ''), apiKey, model };
     }
   }
@@ -55,8 +70,8 @@ export function resolveSTTConfig(cfg: Record<string, unknown>): STTConfig | null
     const providerCfg = asRecord(providers?.[providerId]);
     const baseUrl = readString(audioModelEntry, 'baseUrl') ?? readString(providerCfg, 'baseUrl');
     const apiKey = readString(audioModelEntry, 'apiKey') ?? readString(providerCfg, 'apiKey');
-    const model = readString(audioModelEntry, 'model') ?? 'whisper-1';
     if (baseUrl && apiKey) {
+      const model = readString(audioModelEntry, 'model') ?? defaultSTTModel(baseUrl);
       return { enabled: true, baseUrl: baseUrl.replace(/\/+$/, ''), apiKey, model };
     }
   }
