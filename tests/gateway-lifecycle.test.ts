@@ -15,6 +15,7 @@ const f = vi.hoisted(() => ({
   attachNativeRuntime: vi.fn(),
   registerContext: vi.fn(),
   loadNativeApprovalSdk: vi.fn(),
+  flushRecords: vi.fn(),
 }));
 vi.mock('../src/gateway/qqbot-gateway.js', () => ({
   QQBotGateway: class {
@@ -56,7 +57,8 @@ vi.mock('../src/features/approval-handler.js', () => ({
 vi.mock('../src/adapter/gateway.js', () => ({
   loadNativeApprovalSdk: f.loadNativeApprovalSdk,
 }));
-import { FEATURES_DRAIN_TIMEOUT_MS, runAccountGateway, stopAccountGracefully } from '../src/gateway/lifecycle.js';
+vi.mock('../src/features/ref-index-store.js', () => ({ flushRefIndexStore: f.flushRecords }));
+import { FEATURES_DRAIN_TIMEOUT_MS, REF_INDEX_FLUSH_TIMEOUT_MS, runAccountGateway, stopAccountGracefully } from '../src/gateway/lifecycle.js';
 
 function fixture(extra: Partial<StartAccountContext> = {}) {
   let status: Record<string, unknown> = { running: true, connected: false, lastError: 'old failure' };
@@ -162,6 +164,36 @@ describe('account transport lifecycle', () => {
     f.gateways.set('default', replacement);
     finishStop(); await stopping;
     expect(f.gateways.get('default')).toBe(replacement);
+    f.finish!(); await run;
+  });
+
+  it('waits for queued message records to be written when the account stops', async () => {
+    const { run, started } = fixture();
+    await started;
+    let finishFlush!: () => void;
+    f.flushRecords.mockImplementationOnce(() => new Promise<void>(resolve => { finishFlush = resolve; }));
+    let stopped = false;
+    const stopping = stopAccountGracefully({ accountId: 'default' }).then(() => { stopped = true; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.flushRecords).toHaveBeenCalledWith('default');
+    expect(stopped).toBe(false);
+    finishFlush(); await stopping;
+    expect(stopped).toBe(true);
+    f.finish!(); await run;
+  });
+
+  it('stops waiting for message records after a timeout', async () => {
+    vi.useFakeTimers();
+    const { run, started } = fixture();
+    await started;
+    f.flushRecords.mockImplementationOnce(() => new Promise<void>(() => {}));
+    let stopped = false;
+    const stopping = stopAccountGracefully({ accountId: 'default' }).then(() => { stopped = true; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(REF_INDEX_FLUSH_TIMEOUT_MS);
+    await stopping;
+    expect(stopped).toBe(true);
     f.finish!(); await run;
   });
 

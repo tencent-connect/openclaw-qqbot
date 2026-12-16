@@ -36,7 +36,10 @@ it('不声明话题和表情回应', () => {
   assert.equal(qqbotPlugin.capabilities?.reactions, false);
   assert.equal(qqbotPlugin.capabilities?.polls, undefined);
   assert.equal(qqbotPlugin.capabilities?.edit, undefined);
-  assert.equal(qqbotPlugin.capabilities?.unsend, undefined);
+});
+
+it('声明可以撤回自己发的消息', () => {
+  assert.equal(qqbotPlugin.capabilities?.unsend, true);
 });
 
 // ── 原生审批 ──

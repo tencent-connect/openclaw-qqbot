@@ -6,7 +6,7 @@
 
 import type { PluginRuntime } from "openclaw/plugin-sdk";
 import { setOpenClawVersion } from "./bot-instance.js";
-import { flushAllRefIndexStores } from "./features/ref-index-store.js";
+import { bindRefIndexStoreToRuntime, flushAllRefIndexStores } from "./features/ref-index-store.js";
 import { getOpenclawVersion } from "./utils/pkg-version.js";
 
 let runtime: PluginRuntime | null = null;
@@ -16,6 +16,8 @@ export function setQQBotRuntime(next: PluginRuntime) {
   runtime = next;
   const version = getOpenclawVersion(next.version);
   setOpenClawVersion(version);
+  // 消息记录写入宿主的插件状态存储
+  bindRefIndexStoreToRuntime(next);
   installExitHooksOnce();
 }
 
@@ -23,8 +25,9 @@ function installExitHooksOnce(): void {
   if (exitHooksInstalled) return;
   exitHooksInstalled = true;
 
+  // 排队中的写入会让事件循环继续保持活动，写完后 beforeExit 会再次触发
   const flush = () => {
-    try { flushAllRefIndexStores(); } catch {}
+    void flushAllRefIndexStores().catch(() => {});
   };
 
   process.on('beforeExit', flush);

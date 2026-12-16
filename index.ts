@@ -42,7 +42,7 @@ const plugin = {
     api.registerService({
       id: 'qqbot-ref-index',
       start() {},
-      stop() { flushAllRefIndexStores(); },
+      stop() { return flushAllRefIndexStores(); },
     });
 
     api.registerChannel({ plugin: qqbotPlugin as any });
@@ -64,7 +64,9 @@ export { sendText, sendMedia } from './src/outbound/outbound-service.js';
 export { parseTarget } from './src/outbound/target.js';
 export { dispatchToOpenClaw } from './src/dispatch/index.js';
 export {
-  PersistedRefIndexStore,
+  RefIndexRecordStore,
+  /** @deprecated 改用 RefIndexRecordStore */
+  RefIndexRecordStore as PersistedRefIndexStore,
   getPersistedRefIndexStore,
   flushAllRefIndexStores,
 } from './src/features/ref-index-store.js';

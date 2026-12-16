@@ -2,7 +2,8 @@
  * 引用消息的 ID 传给宿主
  *
  * 覆盖：
- *   - buildEnvelope：被引用消息的 ID 取引用索引里记录的消息 ID，未命中时取引用 key
+ *   - buildEnvelope：被引用消息的 ID 取引用索引里记录的消息 ID，未命中时取引用 key；isSelf 标记它是不是机器人自己发的
+ *   - SDK 在消息自带引用内容时不带本地记录，这时按引用键再查一次
  *   - buildCtxPayload：supplemental.quote 描述被引用的消息，回复锚点仍是当前消息
  *
  * 运行方式:  npm test
@@ -12,6 +13,7 @@ import { it } from 'vitest';
 import type { ResolvedQuote } from '@tencent-connect/qqbot-nodejs';
 import { buildEnvelope } from '../src/dispatch/envelope-builder.js';
 import { buildCtxPayload } from '../src/dispatch/ctx-builder.js';
+import { getPersistedRefIndexStore } from '../src/features/ref-index-store.js';
 
 const CURRENT_MESSAGE_ID = 'ROBOT1.0_.current-msg.current-seq';
 const QUOTED_MESSAGE_ID = 'ROBOT1.0_.quoted-msg.quoted-seq';
@@ -48,7 +50,44 @@ it('引用索引命中时，被引用消息的 ID 取索引里记录的消息 ID
 
   assert.equal(envelope.quote?.id, QUOTED_MESSAGE_ID);
   assert.equal(envelope.quote?.senderId, 'sender-2');
+  assert.equal(envelope.quote?.isSelf, false);
   assert.equal(envelope.messageId, CURRENT_MESSAGE_ID);
+});
+
+it('被引用的消息是机器人自己发的时，quote 标记 isSelf', () => {
+  const quote: ResolvedQuote = {
+    refKey: 'REFIDX_1',
+    source: 'store',
+    entry: { messageId: QUOTED_MESSAGE_ID, senderId: 'app-1', content: '你好', timestamp: '0', isBot: true },
+    text: '你好',
+  };
+
+  const envelope = buildEnvelope(makeCtx(quote), makeMsg(), account);
+
+  assert.equal(envelope.quote?.isSelf, true);
+});
+
+it('SDK 在消息自带引用内容时不带本地记录，这时按引用键查到记录', () => {
+  getPersistedRefIndexStore('acc-1').set('REFIDX_1', {
+    messageId: QUOTED_MESSAGE_ID,
+    senderId: 'app-1',
+    content: '你好',
+    timestamp: '0',
+    isBot: true,
+  });
+  const quote: ResolvedQuote = {
+    refKey: 'REFIDX_1',
+    source: 'msg_elements',
+    rawContent: '你好',
+    text: '你好',
+    attachments: [],
+  };
+
+  const envelope = buildEnvelope(makeCtx(quote), makeMsg(), account);
+
+  assert.equal(envelope.quote?.id, QUOTED_MESSAGE_ID);
+  assert.equal(envelope.quote?.senderId, 'app-1');
+  assert.equal(envelope.quote?.isSelf, true);
 });
 
 it('引用索引未命中时，被引用消息的 ID 取引用事件携带的引用 key', () => {
@@ -105,6 +144,7 @@ it('supplemental.quote 描述被引用的消息，回复锚点和消息 ID 仍�
     body: '你好',
     sender: '',
     isQuote: true,
+    isSelf: false,
   });
 });
 

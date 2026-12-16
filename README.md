@@ -65,6 +65,16 @@ When a user quotes a message in QQ, the plugin automatically parses the quoted m
 
 <img width="360" src="docs/images/ref-msg.png" alt="Quoted Message Context Demo" />
 
+### ↩️ Message Unsend
+
+> **You**: *(quote a message from the bot)* Recall this message
+>
+> **QQBot**: *(the quoted message is recalled)* Recalled.
+
+The model can recall a message the bot sent, by quoting it or by naming it. QQ allows a recall only within 2 minutes of sending.
+
+<img width="360" src="docs/images/msg-delete.jpg" alt="Message Unsend Demo" />
+
 ### 🎙️ Voice Messages (STT)
 
 With STT configured, the plugin automatically transcribes voice messages to text before passing them to AI. The whole process is transparent to the user — sending voice feels as natural as sending text.
@@ -687,6 +697,10 @@ STT supports two-level configuration with priority fallback:
 - `voice` — voice variant
 - Set `enabled: false` to disable (default: `true`)
 - When configured, AI can generate and send voice messages
+
+#### Unsending
+
+- Unsend: the model's `message` tool supports `unsend` on QQ to recall a message the bot sent. In an interactive session `delete` works the same way; scheduled tasks must use `unsend`.
 
 ---
 
