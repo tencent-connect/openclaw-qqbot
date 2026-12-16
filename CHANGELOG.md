@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - On hosts that provide `channel.reply.dispatchReplyFromConfig` (v2026.10.10 and later), messages that arrive while a turn is running are queued by the host instead of being merged into one message by the plugin. `/steer` works, and the queue mode follows the host setting (`messages.queue`, default `steer`). The host queues per session, so messages from different members of a group can now run at the same time instead of being processed one by one. Older hosts keep the merge behaviour.
 - The passive reply window for private chats and groups is 1 hour, now counted from the time the inbound message arrived instead of the first reply. Replies sent after the window are proactive messages.
 - A send that does not name the message it replies to borrows the latest inbound message of the conversation to reply passively. The borrowing window was 5 minutes in groups and 30 minutes in private chats; it is now the same 1 hour, with the same per-message reply limit, and a `msg_id` rejected by QQ is no longer borrowed.
+- Default transcription model: `gpt-transcribe` on OpenAI's own API (`whisper-1` shuts down there on 2027-02-26), and `whisper-1` on other endpoints.
 
 ### Fixed
 

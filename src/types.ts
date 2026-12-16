@@ -243,7 +243,7 @@ export interface STTChannelConfig {
   baseUrl?: string;
   /** STT API 密钥 */
   apiKey?: string;
-  /** STT 模型名称（默认 "gpt-transcribe"） */
+  /** STT 模型名称（OpenAI 官方接口默认 "gpt-transcribe"，其他接口默认 "whisper-1"） */
   model?: string;
 }
 

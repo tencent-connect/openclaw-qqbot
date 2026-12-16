@@ -656,6 +656,7 @@ STT 支持两级配置，按优先级查找：
 
 - `provider` — 引用 `models.providers` 中的 key，自动继承 `baseUrl` 和 `apiKey`
 - 设置 `enabled: false` 可禁用
+- `model` — 默认：`api.openai.com` 用 `gpt-transcribe`，其他接口用 `whisper-1`
 - 配置后，用户发来的语音消息会自动转换（SILK→WAV）并转录为文字
 
 #### TTS（文字转语音）— 机器人发送语音消息
