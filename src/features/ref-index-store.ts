@@ -163,20 +163,23 @@ export class RefIndexRecordStore implements RefIndexStore {
       this.memory.delete(refKey);
       this.dropMessageIdIndex(refKey, existing);
     } else if (this.memory.size >= this.maxEntries) {
-      // 容量已满 → 淘汰最旧的（Map 的迭代顺序即插入顺序）
-      const oldest = this.memory.keys().next().value;
-      const evicted = oldest === undefined ? undefined : this.memory.get(oldest);
-      if (oldest !== undefined) {
-        this.memory.delete(oldest);
-        this.freshKeys.delete(oldest);
-        if (evicted) this.dropMessageIdIndex(oldest, evicted);
-      }
+      this.evictOldest();
     }
     this.memory.set(refKey, entry);
     this.freshKeys.add(refKey);
     if (typeof entry.messageId === 'string' && entry.messageId !== '') {
       this.keyByMessageId.set(entry.messageId, refKey);
     }
+  }
+
+  /** 容量已满时淘汰最旧的记录（Map 的迭代顺序即插入顺序） */
+  private evictOldest(): void {
+    const oldest = this.memory.keys().next().value;
+    if (oldest === undefined) return;
+    const evicted = this.memory.get(oldest);
+    this.memory.delete(oldest);
+    this.freshKeys.delete(oldest);
+    if (evicted) this.dropMessageIdIndex(oldest, evicted);
   }
 
   /** 只有索引仍指向这个引用键时才移除；指向别的键说明有更新的记录 */
@@ -212,8 +215,13 @@ export class RefIndexRecordStore implements RefIndexStore {
    */
   private recall(refKey: string, entry: RefEntry): void {
     if (this.freshKeys.has(refKey)) return;
-    this.memory.delete(refKey);
-    if (this.memory.size >= this.maxEntries) return;
+    const existing = this.memory.get(refKey);
+    if (existing) {
+      this.memory.delete(refKey);
+      this.dropMessageIdIndex(refKey, existing);
+    } else if (this.memory.size >= this.maxEntries) {
+      this.evictOldest();
+    }
     this.memory.set(refKey, entry);
     const messageId = entry.messageId;
     if (typeof messageId === 'string' && messageId !== '') {
@@ -225,8 +233,8 @@ export class RefIndexRecordStore implements RefIndexStore {
   }
 
   /**
-   * 旧版本把记录写在 JSONL 文件里。首次启动时导入宿主存储，成功后把文件改名；
-   * 失败时保留文件，下次启动重试。
+   * 旧版本把记录写在 JSONL 文件里。首次启动时导入宿主存储，全部写入后把文件改名；
+   * 有写入失败时保留文件，下次启动重试。
    */
   private async importLegacyFile(): Promise<void> {
     const file = this.legacyFilePath;
@@ -252,26 +260,25 @@ export class RefIndexRecordStore implements RefIndexStore {
       // 启动之后已经重新写入的记录比旧文件新
       if (this.freshKeys.has(row.key)) continue;
       attempted += 1;
-      const value = toStoredValue(row.value);
       try {
+        const value = toStoredValue(row.value);
         if (!value) throw new Error('record is not JSON-serializable');
         await backing.register(this.storageKey(row.key), value);
       } catch (err) {
         failed += 1;
-        log.warn(`skip legacy record ${row.key}: ${err instanceof Error ? err.message : String(err)}`);
-        continue;
+        log.warn(`legacy record not written (${row.key}): ${err instanceof Error ? err.message : String(err)}`);
       }
+      // 没写进宿主存储的记录也先放进内存，本次运行里仍然可用
       this.recall(row.key, row.value);
     }
-    if (attempted > 0 && failed === attempted) {
-      // 一条都没写进去，多半是宿主存储暂时不可用：保留文件，下次启动重试
-      log.warn(`legacy records not imported (${failed} failed); will retry on next start`);
+    if (failed > 0) {
+      // 保留文件，下次启动时补写；重复写入同一条记录没有副作用
+      log.warn(`legacy records partially imported (${attempted - failed} of ${attempted}); will retry on next start`);
       return;
     }
-    // 改名后的文件里仍有导入失败的那几条，需要时可以人工找回
     fs.rmSync(`${file}.migrated`, { force: true });
     fs.renameSync(file, `${file}.migrated`);
-    if (attempted - failed > 0) log.info(`imported ${attempted - failed} records from ${file}`);
+    if (attempted > 0) log.info(`imported ${attempted} records from ${file}`);
   }
 }
 
