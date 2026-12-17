@@ -15,6 +15,7 @@
 import { sendMedia } from './media-send.js';
 import type { MediaKind, SendResult } from './outbound-service.js';
 import type { DeliverDebouncer } from './debounce.js';
+import type { InlineKeyboard } from '../types.js';
 import type { PluginLogger } from '../utils/plugin-logger.js';
 import { formatLogTextPreview } from '../utils/log-text-preview.js';
 import { isPathInAllowedRoots } from './local-file-router.js';
@@ -28,6 +29,9 @@ export interface DeliverPayload {
   mediaUrl?: string;
   mediaUrls?: string[];
   audioAsVoice?: boolean;
+  /** 宿主在回复上附带的提问信息（ask_user）和展示结构 */
+  channelData?: unknown;
+  presentation?: unknown;
 }
 
 export interface DeliverInfo {
@@ -50,6 +54,10 @@ export interface DeliverContext {
   chatScope?: 'direct' | 'group';
   /** 发送文本 */
   sendText: (to: string, text: string) => Promise<SendResult>;
+  /** 发送带内嵌按钮的文本（宿主的 ask_user 提问）；不提供时提问按普通文本发送 */
+  sendTextWithButtons?: (to: string, text: string, keyboard: InlineKeyboard) => Promise<SendResult>;
+  /** 向宿主登记一条已发出的提问消息 */
+  registerQuestionDelivery?: (questionId: string, messageId: string) => Promise<void>;
   /** 发送媒体 */
   sendMedia: (to: string, source: string, opts?: { text?: string; mediaKind?: MediaKind }) => Promise<SendResult>;
   /** TTS 文字转语音（返回本地音频路径，失败返回 null） */

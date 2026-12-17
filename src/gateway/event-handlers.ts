@@ -3,7 +3,7 @@
  *
  * 处理 SDK 的 message / interaction 事件：
  * - message: 中间件处理完毕后，将消息转发到 OpenClaw AI
- * - interaction: 配置更新 / 审批按钮
+ * - interaction: 配置更新 / 审批按钮 / 提问按钮
  */
 
 import type { MiddlewareContext, QQBotInboundMessage, InteractionEvent } from '@tencent-connect/qqbot-nodejs';
@@ -13,6 +13,8 @@ import type { PluginLogger } from '../utils/plugin-logger.js';
 import { dispatchToOpenClaw } from '../dispatch/index.js';
 import { runWithRequestContext } from '../request-context.js';
 import { getApprovalHandler } from '../features/approval-handler.js';
+import { parseQuestionButtonData, resolveQuestionAnswer } from '../features/question-buttons.js';
+import { sendText } from '../outbound/outbound-service.js';
 import { recordKnownUser } from '../features/proactive.js';
 import { noteInboundMessage } from '../outbound/passive-msgid.js';
 import { getAdapters } from '../adapter/resolve.js';
@@ -106,6 +108,12 @@ export async function handleInteraction(
     return;
   }
 
+  const question = parseQuestionButtonData(event.data?.resolved?.button_data);
+  if (question) {
+    await handleQuestionButton(question, event, account, runtime, log, acknowledgeInteraction);
+    return;
+  }
+
   await handleApprovalButton(event, account, log, acknowledgeInteraction, (approvalId, decision) => {
     const handler = getApprovalHandler(account.accountId);
     return handler ? handler.resolveApproval(approvalId, decision) : Promise.resolve(false);
@@ -113,6 +121,51 @@ export async function handleInteraction(
 }
 
 // ── Interaction 子处理 ──
+
+/**
+ * 提问按钮：把点击的选项交给宿主。能不能回答由宿主判断，只有发起这一轮的用户点击才生效。
+ * QQ 里已发出的消息不能编辑，按钮在问题结束后仍然留着，所以点到已结束的问题时给一句提示；
+ * 不是发起这一轮的人点击时也提示一句；答案没有交上去时提示用户改用文字回答。
+ */
+async function handleQuestionButton(
+  question: { questionId: string; optionIndex: number },
+  event: InteractionEvent,
+  account: ResolvedQQBotAccount,
+  runtime: PluginRuntime,
+  log: PluginLogger,
+  acknowledgeInteraction: (id: string) => Promise<void>,
+): Promise<void> {
+  try { await acknowledgeInteraction(event.id); } catch { /* ignore */ }
+
+  const senderId = resolveOperatorId(event);
+  if (!senderId) {
+    log.warn(`[question] unknown sender id=${question.questionId}`);
+    return;
+  }
+  const status = await resolveQuestionAnswer({
+    cfg: getAdapters(runtime).getConfig?.() ?? {},
+    accountId: account.accountId,
+    senderId,
+    questionId: question.questionId,
+    optionIndex: question.optionIndex,
+    log,
+  });
+  log.info(`[question] id=${question.questionId} option=${question.optionIndex} status=${status}`);
+
+  const notice = status === 'failed'
+    ? '答案没有提交成功，请直接回复文字告诉我你的选择。'
+    : status === 'already-terminal'
+      ? '这个问题已经结束，不再等待回答。'
+      : status === 'denied'
+        ? '只有发起这一轮的人可以回答这个问题。'
+        : undefined;
+  if (!notice) return;
+
+  const groupOpenid = event.group_openid;
+  const to = groupOpenid ? `qqbot:group:${groupOpenid}` : `qqbot:c2c:${senderId}`;
+  const result = await sendText({ to, text: notice, account });
+  if (result.error) log.warn(`[question] notice not sent id=${question.questionId}: ${result.error}`);
+}
 
 async function handleConfigQuery(
   event: InteractionEvent,

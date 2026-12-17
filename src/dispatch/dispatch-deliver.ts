@@ -2,7 +2,7 @@
  * 出站投递车道：static-blocks 与 native-stream 同时只跑一条。
  *
  * kind=block 文本：草稿已经展示的内容不重复发，否则立即发。
- * kind=tool 只转发新媒体。
+ * kind=tool 只转发新媒体；宿主的提问（ask_user）也走这个类型，照常发出。
  * kind=final 先与草稿对账：正文已完整展示则不再发；缺结尾补结尾；对不上则完整发送。
  */
 import type { PluginLogger } from '../utils/plugin-logger.js';
@@ -14,6 +14,13 @@ import type {
   DeliverPayload,
 } from '../outbound/deliver-pipeline.js';
 import type { StreamSettlement } from '../outbound/streaming-controller.js';
+import {
+  buildQuestionKeyboard,
+  formatQuestionText,
+  isAskUserPrompt,
+  readQuestionPrompt,
+  type QuestionPrompt,
+} from '../features/question-buttons.js';
 
 /** 草稿流对投递层暴露的能力（由 StreamingController 实现）。 */
 export type StreamTextOwner = {
@@ -58,8 +65,20 @@ export async function deliverDispatchPayload(
     `deliver kind=${kind ?? 'none'} textLen=${text.length} voice=${!!payload.audioAsVoice} media=${hasMedia}${formatLogTextPreview(text)}`,
   );
 
-  if (kind === 'tool') {
+  // 宿主把 ask_user 的提问放在工具进度里交付，这类提问要发出去；其他工具进度只转发新媒体
+  const isQuestion = isAskUserPrompt(payload);
+  if (kind === 'tool' && !isQuestion) {
     return notVisibleIfAllMediaFailed(await forwardMediaUrls(payload, state));
+  }
+
+  // 提问带选项按钮时，文字和按钮一起发出，不经过流式草稿；提问不带媒体
+  const question = readQuestionPrompt(payload);
+  if (question && state.ctx.sendTextWithButtons) {
+    return deliverQuestionPrompt(question, text, info, state);
+  }
+  // 没有按钮的提问（一次问多道题、多选）直接按文字发出，不经过流式草稿；正文里带着编号的选项列表
+  if (isQuestion) {
+    return deliverQuestionText(text, info, state);
   }
 
   if (kind === 'block') {
@@ -111,6 +130,61 @@ export async function deliverDispatchPayload(
 
 function isNotVisible(outcome: DeliverOutcome | void): boolean {
   return !!outcome && outcome.visibleReplySent === false;
+}
+
+/** 按文字发出一条没有按钮的提问；编号改成便于阅读的写法 */
+async function deliverQuestionText(
+  text: string,
+  info: DeliverInfo | undefined,
+  state: DispatchDeliverState,
+): Promise<DeliverOutcome | void> {
+  const body = formatQuestionText(text);
+  if (!body) return;
+  const outcome = await state.deliverReply({ text: body }, info, state.ctx);
+  if (isNotVisible(outcome)) return outcome;
+  state.deliveredTexts.add(body);
+  state.streamingController?.noteShownText(body);
+}
+
+/** 发出一条提问消息；没有发出去时上报未送达，由宿主按未送达处理 */
+async function deliverQuestionPrompt(
+  question: QuestionPrompt,
+  text: string,
+  info: DeliverInfo | undefined,
+  state: DispatchDeliverState,
+): Promise<DeliverOutcome | void> {
+  const { ctx } = state;
+  const send = ctx.sendTextWithButtons!;
+  const sendReply = state.deliverReply;
+  // 带按钮发出时用 presentation 里的文字；取不到时退回宿主写在 text 里的完整文字
+  const body = question.text.trim() || text;
+  // 按钮没发出去时退回普通文字；正文里带着编号的选项列表，用户可以按文字回答
+  const sendWithoutButtons = () => sendReply({ text: formatQuestionText(text) || undefined }, info, state.ctx);
+  let result: Awaited<ReturnType<typeof send>>;
+  try {
+    result = await send(ctx.qualifiedTarget, body, buildQuestionKeyboard(question.buttons));
+  } catch (err) {
+    state.log?.warn(`question sent without buttons id=${question.questionId}: ${err instanceof Error ? err.message : String(err)}`);
+    return sendWithoutButtons();
+  }
+  if (result.error) {
+    state.log?.warn(`question sent without buttons id=${question.questionId}: ${result.error}`);
+    return sendWithoutButtons();
+  }
+  if (body) {
+    state.deliveredTexts.add(body);
+    state.streamingController?.noteShownText(body);
+  }
+  try {
+    if (result.messageId) {
+      await ctx.registerQuestionDelivery?.(question.questionId, result.messageId);
+    }
+  } catch (err) {
+    state.log?.warn(`question delivery not registered id=${question.questionId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  state.log?.debug(
+    `deliver question id=${question.questionId} buttons=${question.buttons.length}${formatLogTextPreview(body)}`,
+  );
 }
 
 /** 有媒体需要发送且全部失败时，上报为用户不可见；没有待发送的媒体时不报告。 */

@@ -17,6 +17,7 @@ import {
 } from '@tencent-connect/qqbot-nodejs';
 import os from 'node:os';
 import type { PluginRuntime } from 'openclaw/plugin-sdk';
+import type { InlineKeyboard as SdkInlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import type { ResolvedQQBotAccount } from '../types.js';
 import type { PluginLogger } from '../utils/plugin-logger.js';
 import { createPluginLogger } from '../utils/plugin-logger.js';
@@ -181,6 +182,19 @@ export class QQBotGateway {
     );
   }
 
+  /** 发送带内嵌按钮的文字消息；不走流式，发出的消息 ID 可用于撤回 */
+  async sendTextWithKeyboard(
+    target: ReplyTarget,
+    text: string,
+    keyboard: SdkInlineKeyboard,
+    opts?: SendOptions,
+  ): Promise<MessageResponse> {
+    return withTimeout(
+      this.bot.sendTextWithKeyboard(this.withMsgId(target, opts), text, keyboard),
+      this.textTimeout, 'sendTextWithKeyboard',
+    );
+  }
+
   /** 撤回机器人自己发过的消息 */
   async recallMessage(target: ReplyTarget, messageId: string): Promise<void> {
     await withTimeout(this.bot.recallMessage(target, messageId), this.textTimeout, 'recallMessage');
@@ -289,6 +303,14 @@ export class QQBotGateway {
     const origSendText = this.bot.sendText.bind(this.bot);
     this.bot.sendText = async (target, text, ...rest) => {
       const result = await origSendText(target, text, ...rest);
+      storeEntry(result, text, target);
+      return result;
+    };
+
+    // sendTextWithKeyboard → 同样记下内容，撤回时用它确认归属
+    const origSendTextWithKeyboard = this.bot.sendTextWithKeyboard.bind(this.bot);
+    this.bot.sendTextWithKeyboard = async (target, text, keyboard) => {
+      const result = await origSendTextWithKeyboard(target, text, keyboard);
       storeEntry(result, text, target);
       return result;
     };

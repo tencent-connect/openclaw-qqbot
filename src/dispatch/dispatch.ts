@@ -11,7 +11,8 @@ import type { ResolvedQQBotAccount } from '../types.js';
 import type { PluginLogger } from '../utils/plugin-logger.js';
 import { buildEnvelope } from './envelope-builder.js';
 import { assembleBody, type AssembledBody } from './body-assembler.js';
-import { sendText, getGateway } from '../outbound/outbound-service.js';
+import { sendText, sendTextWithKeyboard, getGateway } from '../outbound/outbound-service.js';
+import { registerQuestionDelivery } from '../features/question-buttons.js';
 import { sendMedia } from '../outbound/media-send.js';
 import { deliverReply, type DeliverPayload, type DeliverInfo, type DeliverContext } from '../outbound/deliver-pipeline.js';
 import { buildCtxPayload } from './ctx-builder.js';
@@ -86,6 +87,12 @@ export async function dispatchToOpenClaw(
     cfg,
     debouncer: debouncer?.enabled ? debouncer : undefined,
     sendText: (to, text) => sendText({ to, text, accountId: account.accountId, replyToId: envelope.messageId, account }),
+    sendTextWithButtons: (to, text, keyboard) => sendTextWithKeyboard({
+      to, text, keyboard, accountId: account.accountId, replyToId: envelope.messageId, account,
+    }),
+    registerQuestionDelivery: (questionId, messageId) => registerQuestionDelivery({
+      accountId: account.accountId, questionId, messageId,
+    }),
     sendMedia: (to, source, opts) => sendMedia({
       to,
       source,

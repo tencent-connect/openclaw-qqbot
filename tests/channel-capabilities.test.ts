@@ -42,6 +42,10 @@ it('声明可以撤回自己发的消息', () => {
   assert.equal(qqbotPlugin.capabilities?.unsend, true);
 });
 
+it('声明模型的提问可以用按钮回答', () => {
+  assert.equal((qqbotPlugin.agentPrompt as { questionInputMode?: string } | undefined)?.questionInputMode, 'buttons');
+});
+
 // ── 原生审批 ──
 
 const { loadNativeApprovalSdk } = vi.hoisted(() => ({ loadNativeApprovalSdk: vi.fn() }));
