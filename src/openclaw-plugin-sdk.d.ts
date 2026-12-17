@@ -860,3 +860,36 @@ declare module "openclaw/plugin-sdk/gateway-runtime" {
     onClose?: (code: number, reason: string) => void;
   }): Promise<GatewayClient>;
 }
+
+declare module "openclaw/plugin-sdk/question-gateway-runtime" {
+  export interface QuestionChannelDeliveryParams {
+    questionId: string;
+    deliveryId: string;
+    /** 提问结束时宿主回调一次，参数是提问的状态 */
+    finalize: (statusLine: string) => void | Promise<void>;
+  }
+
+  /** 按选项序号交答案，并带上点击的人；能不能回答由宿主判断 */
+  export interface ResolveQuestionOptionParams {
+    version: 2;
+    cfg: import("openclaw/plugin-sdk").OpenClawConfig;
+    questionId: string;
+    optionIndex: number;
+    caller: {
+      channelId: string;
+      accountId: string;
+      senderId: string;
+    };
+    clientDisplayName?: string;
+  }
+
+  export interface QuestionResolutionResult {
+    status: "answered" | "custom-input" | "already-terminal" | "denied";
+    reason?: "already-terminal" | "not-found";
+  }
+
+  export const questionGatewayRuntime: {
+    resolveOption: (params: ResolveQuestionOptionParams) => Promise<QuestionResolutionResult>;
+    registerChannelDelivery: (params: QuestionChannelDeliveryParams) => void;
+  };
+}
