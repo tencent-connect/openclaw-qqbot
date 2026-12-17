@@ -5,9 +5,9 @@
  * 这里的 sendMedia 是包入口导出的接口，直接把地址交给网关，不做路径解析和安全校验；
  * 回复投递使用的媒体发送在 media-send.ts。msg_id 规则和降级逻辑都在 passive-msgid.ts。
  */
-import { MediaFileType } from '@tencent-connect/qqbot-nodejs';
+import { MediaFileType, type InlineKeyboard as SdkInlineKeyboard } from '@tencent-connect/qqbot-nodejs';
 import { QQBotGateway } from '../gateway/index.js';
-import type { ResolvedQQBotAccount } from '../types.js';
+import type { InlineKeyboard, ResolvedQQBotAccount } from '../types.js';
 import { parseTarget } from './target.js';
 import { describeSendError, type SendResult } from './send-result.js';
 import { clearPassiveMsgIds, sendWithMsgIdFallback } from './passive-msgid.js';
@@ -73,6 +73,32 @@ export async function sendText(params: {
       targetId: target.targetId,
       replyToId: params.replyToId,
       send: (msgId) => gw.sendText(target, params.text, { msgId }),
+    });
+    return { messageId: sent.id };
+  } catch (err) {
+    return describeSendError(err);
+  }
+}
+
+/** 发送带内嵌按钮的文本；msg_id 的处理与 sendText 相同。 */
+export async function sendTextWithKeyboard(params: {
+  to: string;
+  text: string;
+  keyboard: InlineKeyboard;
+  accountId?: string;
+  replyToId?: string | null;
+  account: ResolvedQQBotAccount;
+}): Promise<SendResult> {
+  const gw = getOrCreateGateway(params.account);
+  const target = parseTarget(params.to);
+  try {
+    const sent = await sendWithMsgIdFallback({
+      accountId: params.account.accountId,
+      scope: target.scope,
+      targetId: target.targetId,
+      replyToId: params.replyToId,
+      // SDK 的键盘类型要求 content 必填；这里的键盘总是带 content
+      send: (msgId) => gw.sendTextWithKeyboard(target, params.text, params.keyboard as unknown as SdkInlineKeyboard, { msgId }),
     });
     return { messageId: sent.id };
   } catch (err) {

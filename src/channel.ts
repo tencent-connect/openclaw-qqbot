@@ -130,6 +130,9 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     // 文字转语音后由插件转成 QQ 语音格式（SILK）发送
     tts: { voice: { synthesisTarget: 'voice-note', transcodesAudio: true } },
   },
+  // 模型可以用 ask_user 提问，选项以 QQ 内嵌按钮的形式发出
+  // 本地安装的宿主类型里还没有这个字段，运行时由支持它的宿主读取
+  agentPrompt: { questionInputMode: 'buttons' } as unknown as ChannelPlugin<ResolvedQQBotAccount>['agentPrompt'],
   gatewayMethods: ['web.login.start', 'web.login.wait'],
   reload: { configPrefixes: ['channels.qqbot'] },
 

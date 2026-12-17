@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - The model's `message` tool can recall a message the bot sent on QQ (`unsend`; `delete` works the same way in interactive sessions).
 - Replying to a message and @-ing the bot passes the quoted message's id to the model.
+- The model can ask a single-choice question with `ask_user`; the options arrive as QQ buttons and the user answers by tapping one.
 - Host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`) grant admin rights, same as `allowFrom`.
 - Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
 - Inbound messages are deduplicated for 24 hours in the plugin state directory, so a message redelivered by QQ or replayed after a restart is handled once. If the dedupe store is unavailable, messages are processed as before.

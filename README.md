@@ -50,6 +50,7 @@ Scan to join the QQ group chat
 | 💬 **Quoted Context** | Parses the original message a user is replying to and injects it into AI context, so the model always knows exactly which message is being referenced |
 | 📦 **Large File Support** | Auto chunked upload for large files (parallel upload with retry), up to 100 MB |
 | 🔐 **Command Execution Approval** | AI requests approval via Inline Keyboard buttons before executing commands — tap to allow or deny |
+| 🙋 **AI Questions** | The model asks you questions — single-choice options arrive as buttons to tap; other questions arrive as numbered text |
 
 When the WebSocket drops, the channel status changes to disconnected while the SDK reconnects automatically, and returns to connected once READY or RESUMED is received. If the channel stays disconnected, OpenClaw's health monitor restarts the account. Only failures the SDK cannot recover from (for example a banned or sandbox-only bot) make the account exit with an error.
 
@@ -156,6 +157,16 @@ When the AI needs to execute a command, the plugin sends an approval request via
 Use the `/bot-approve` command to manage the approval mode (allowlist / off / strict).
 
 <img width="360" src="docs/images/approve.png" alt="Command Execution Approval Demo" />
+
+### 🙋 AI Questions
+
+> **You**: Help me decide — should I have tea or coffee?
+>
+> **QQBot**: Which do you want, tea or coffee? *(with "Tea" and "Coffee" buttons)*
+
+The model can ask you questions. Single-choice options arrive as buttons — tap one to answer, or reply with text. Multiple-choice questions, questions that need a typed answer, and several questions sent at once arrive as text with numbered options — reply with the option number or text, separated by commas for multiple choices (for example `1,2`).
+
+<img width="360" src="docs/images/ask_user.png" alt="AI Questions Demo" />
 
 ### 🎬 Video Sending
 
