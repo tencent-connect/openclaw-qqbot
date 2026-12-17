@@ -1,22 +1,34 @@
 # qqbot Plugin Upgrade Guide
 
-If you previously installed qqbot but are not familiar with `openclaw plugins` commands or npm operations, use the built-in scripts first.
+If you previously installed qqbot but are not familiar with `openclaw plugins` commands or npm operations, use the interactive wizard first.
 
-## Notes for 2.0.5
+## Option 1: Recommended (CLI interactive wizard)
 
-2.0.5 is a security release with three behavior changes. Check your config before upgrading:
+### 1) Upgrade the plugin only (easiest, skips the wizard)
 
-1. **Admin commands and approvals require an admin list.** `dmPolicy: "open"`, `allowFrom: ["*"]` and an empty list no longer mean "everyone can run admin commands". Add your OpenID (see `/bot-me`) to `channels.qqbot` `allowFrom`, or to the host's `commands.ownerAllowFrom` (for example `"qqbot:<OpenID>"`). If you installed with manually entered credentials, you must do this after upgrading.
-2. **`allowlist` with an empty list denies everyone.** If `dmPolicy` is `"allowlist"` (or unset) and `allowFrom` is empty, the bot stops answering private chats after the upgrade. Fix: add entries to `allowFrom`, or set `dmPolicy` to `"open"` / `"pairing"`.
-3. **`allowFrom` matching changed.** It ignores case and strips the `qqbot:` prefix; a non-array list (for example a string) is rejected.
+If the plugin is already installed and you only need to upgrade to the latest version:
 
-Affected admin commands: `/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`.
+```bash
+npx -y @tencent-connect/openclaw-qqbot-cli@latest update
+```
 
-Restart the gateway after changing the config.
+Add `-y` to skip the interactive npm-registry prompt, or pin a specific version with `update <version>`.
 
-## Option 1: Recommended (Script-based upgrade)
+### 2) Full wizard (upgrade + bind your bot)
 
-### 1) Upgrade via npm package (easiest, choose either way)
+To check the environment, resolve built-in plugin conflicts or bind your bot again at the same time, run the full wizard:
+
+```bash
+npx -y @tencent-connect/openclaw-qqbot-cli@latest
+```
+
+The wizard checks the environment, installs or upgrades the plugin, resolves conflicts with the built-in `qqbot` plugin, then binds your bot by QR code or with manually entered credentials. The gateway restarts automatically after each configuration change.
+
+---
+
+## Option 2: Script-based upgrade (built-in scripts)
+
+### 1) Upgrade via npm package (choose either way)
 
 **Way A — direct download and run (no clone required):**
 
@@ -54,7 +66,7 @@ bash ./scripts/upgrade-via-source.sh --appid your_appid --secret your_secret
 
 ---
 
-## Option 2: Manual upgrade (for users familiar with openclaw / npm)
+## Option 3: Manual upgrade (for users familiar with openclaw / npm)
 
 ### A. Install latest from npm directly
 

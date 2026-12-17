@@ -50,7 +50,7 @@ Scan to join the QQ group chat
 | 💬 **Quoted Context** | Parses the original message a user is replying to and injects it into AI context, so the model always knows exactly which message is being referenced |
 | 📦 **Large File Support** | Auto chunked upload for large files (parallel upload with retry), up to 100 MB |
 | 🔐 **Command Execution Approval** | AI requests approval via Inline Keyboard buttons before executing commands — tap to allow or deny |
-| 🙋 **AI Questions** | The model asks you questions — single-choice options arrive as buttons to tap; other questions arrive as numbered text |
+| 🙋 **Questions** | The model asks you questions — single-choice options arrive as buttons to tap; other questions arrive as numbered text |
 
 When the WebSocket drops, the channel status changes to disconnected while the SDK reconnects automatically, and returns to connected once READY or RESUMED is received. If the channel stays disconnected, OpenClaw's health monitor restarts the account. Only failures the SDK cannot recover from (for example a banned or sandbox-only bot) make the account exit with an error.
 
@@ -156,9 +156,11 @@ When the AI needs to execute a command, the plugin sends an approval request via
 
 Use the `/bot-approve` command to manage the approval mode (allowlist / off / strict).
 
+On hosts that support native approvals, OpenClaw change approvals (for example a config change) also arrive in QQ as a card with "Allow once / Deny" buttons.
+
 <img width="360" src="docs/images/approve.png" alt="Command Execution Approval Demo" />
 
-### 🙋 AI Questions
+### 🙋 Questions
 
 > **You**: Help me decide — should I have tea or coffee?
 >
@@ -166,7 +168,9 @@ Use the `/bot-approve` command to manage the approval mode (allowlist / off / st
 
 The model can ask you questions. Single-choice options arrive as buttons — tap one to answer, or reply with text. Multiple-choice questions, questions that need a typed answer, and several questions sent at once arrive as text with numbered options — reply with the option number or text, separated by commas for multiple choices (for example `1,2`).
 
-<img width="360" src="docs/images/ask_user.png" alt="AI Questions Demo" />
+Questions require OpenClaw 2026.8.1 or later.
+
+<img width="360" src="docs/images/ask_user.png" alt="Questions Demo" />
 
 ### 🎬 Video Sending
 
@@ -712,6 +716,12 @@ STT supports two-level configuration with priority fallback:
 #### Unsending
 
 - Unsend: the model's `message` tool supports `unsend` on QQ to recall a message the bot sent. In an interactive session `delete` works the same way; scheduled tasks must use `unsend`.
+
+#### Message Queueing
+
+On OpenClaw 2026.10.10 and later, messages that arrive while the bot is still processing are queued by the host, so `/steer` works. The queue mode follows the host setting `messages.queue` (default `steer`). Messages in a group are queued per session, so messages from different members may be processed at the same time.
+
+On earlier versions, messages that arrive during processing are merged into one.
 
 ---
 

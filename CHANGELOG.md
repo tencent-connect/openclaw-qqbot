@@ -4,53 +4,38 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [2.0.5] - 2026-12-17
 
-### Security
+### ⚠️ Upgrade Notes
 
-- Admin commands (`/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`), approval buttons and the group "message mode" toggle now require an explicit admin list. `dmPolicy: "open"`, `"*"`, an empty `allowFrom` and `openclaw:approval-disabled` only decide who can chat. Previously anyone who could reach a `dmPolicy: "open"` bot could export logs and disable approvals.
-- Approvals and commands reported to the host now carry a real authorization result instead of "authorized for everyone".
+- **An empty allowlist no longer admits anyone**: with `allowlist`, an empty `allowFrom` / `groupAllowFrom` denies everyone, and with `pairing`, an empty `allowFrom` goes through pairing. If private chat stops answering, add your OpenID to `allowFrom` or set `dmPolicy` to `"open"` / `"pairing"`.
+- **Admin rights require the admin list**: admin commands and approval buttons are limited to users in `allowFrom` and host `commands.ownerAllowFrom` entries for this account; `dmPolicy: "open"`, `"*"` and an empty list only decide who can chat. Manual credential setup in the wizard no longer writes `allowFrom: ["*"]` but `dmPolicy: "open"` + `openclaw:approval-disabled`; add your OpenID to `allowFrom` after upgrading.
+- **Node.js 20 or later is required** (the bundled `qqbot-nodejs` is upgraded to 1.1.0).
 
 ### Added
 
-- The model's `message` tool can recall a message the bot sent on QQ (`unsend`; `delete` works the same way in interactive sessions).
-- Replying to a message and @-ing the bot passes the quoted message's id to the model.
-- The model can ask a single-choice question with `ask_user`; the options arrive as QQ buttons and the user answers by tapping one.
-- Host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`) grant admin rights, same as `allowFrom`.
-- Replying to a message and @-ing the bot now passes the quoted message's attachments (images, voice, files) to the model as well.
-- Inbound messages are deduplicated for 24 hours in the plugin state directory, so a message redelivered by QQ or replayed after a restart is handled once. If the dedupe store is unavailable, messages are processed as before.
-- The plugin declares voice replies to the host (text-to-speech sent as a QQ voice message).
-- On hosts with native approval support, OpenClaw change approvals (system-agent approvals, for example a config change) arrive in QQ as a card with "Allow once" / "Deny" buttons, as in the built-in channels. The host hands exec, plugin and system-agent approvals to the plugin and stops forwarding the plain-text reminder while the account's approval handler is running. Older hosts are unchanged.
+- **Questions from the model (`ask_user`)**: single-choice questions arrive as buttons; multiple-choice questions and questions that need a typed answer or come several at once arrive as numbered text. Requires OpenClaw 2026.8.1 or later.
+- **Message recall**: the model can recall a message the bot sent with the `message` tool (`unsend`; `delete` also works in interactive sessions).
+- **More complete quoted messages**: the quoted message's id and attachments (images, voice, files) are passed to the model.
+- **Change approval cards**: on hosts with native approvals, change approvals such as config changes also arrive as a card with "Allow once" / "Deny" buttons, showing only the decisions the host accepts.
+- **Redelivered messages handled once**: a message redelivered by QQ or replayed after a restart is handled once (dedupe records kept for 24 hours).
 
-### Changed
+### Improved
 
-- **Breaking: `allowlist` with an empty list now denies everyone** (private chat and groups), and `pairing` with an empty `allowFrom` goes through pairing. If private chat stops answering, add OpenIDs to `allowFrom` or set `dmPolicy` to `"open"` / `"pairing"`.
-- Manual credential setup writes `dmPolicy: "open"` + `openclaw:approval-disabled` instead of `allowFrom: ["*"]`; add your OpenID to `allowFrom` to use admin commands.
-- Allowlist matching ignores case and strips the `qqbot:` prefix.
-- **`@tencent-connect/qqbot-nodejs` upgraded to 1.1.0**; Node.js 20 or later is now required.
-- The plugin now tells the host directly that the `message` tool can `send`, instead of relying on a host fallback. The tool is declared only for an enabled account that has credentials.
-- On hosts that provide `channel.reply.dispatchReplyFromConfig` (v2026.10.10 and later), messages that arrive while a turn is running are queued by the host instead of being merged into one message by the plugin. `/steer` works, and the queue mode follows the host setting (`messages.queue`, default `steer`). The host queues per session, so messages from different members of a group can now run at the same time instead of being processed one by one. Older hosts keep the merge behaviour.
-- The passive reply window for private chats and groups is 1 hour, now counted from the time the inbound message arrived instead of the first reply. Replies sent after the window are proactive messages.
-- A send that does not name the message it replies to borrows the latest inbound message of the conversation to reply passively. The borrowing window was 5 minutes in groups and 30 minutes in private chats; it is now the same 1 hour, with the same per-message reply limit, and a `msg_id` rejected by QQ is no longer borrowed.
-- Default transcription model: `gpt-transcribe` on OpenAI's own API (`whisper-1` shuts down there on 2027-02-26), and `whisper-1` on other endpoints.
-- Message records used to resolve replies are kept in the host's plugin state instead of the `ref-index.jsonl` file.
+- **Message queueing**: on OpenClaw 2026.10.10 and later, messages that arrive during a turn are queued by the host, `/steer` works, and messages from different members of a group may be processed at the same time; older hosts still merge them into one.
+- **Passive reply window is 1 hour everywhere**: counted from when the message arrived (previously from the first reply); the latest inbound message borrowed for a reply is also valid for 1 hour (previously 5 minutes in groups, 30 minutes in private chats), and a message id rejected by QQ is no longer borrowed.
+- **Voice replies**: text-to-speech is sent as a QQ voice message.
+- **Default transcription model**: `gpt-transcribe` on OpenAI's own API (`whisper-1` shuts down there on 2027-02-26).
+- **Allowlist matching** ignores case and strips the `qqbot:` prefix.
 
 ### Fixed
 
-- The plugin exited the process itself on `SIGINT` / `SIGTERM` and cut off the host's cleanup on shutdown. It now leaves signals to the host.
-- The `qqbot_platform_api` tool's `body` could be emptied on model providers that use strict schemas. It now accepts any JSON object.
-- Approval buttons sent a truncated id and the wrong decision.
-- Approval buttons and the group config toggle now work in group chats.
-- An account kept showing as connected after the WebSocket dropped; it now reports the disconnect and recovers on its own.
-- An account that exits with an error now releases its gateway and approval handler.
-- Streaming replies (private chat) no longer drop the end of an answer: the draft is only a preview, and the final text from the host is reconciled at the end of the turn. What the draft already shows is not resent, a missing ending is sent, and text the draft does not match is sent in full.
-- When replying to a message, the quoted message's id sent to the host was the id of the current message. It is now the id of the quoted message.
-- Heartbeat and other messages to the owner were skipped with `no-route` when the plugin did not tell the host that the target is a direct chat. The plugin now does.
-- Sending to a direct chat wrapped by the host as `user:c2c:<OpenID>` failed with "Unknown target". The plugin now tells the host its direct-chat target and also accepts the wrapped form.
-- When QQ rejects an expired `msg_id` (HTTP 400, `msg_id invalid or unauthorized`), the reply is now resent once as a proactive message and the id is no longer used for passive replies.
-- A text-to-speech reply could be sent as an image instead of a voice message. It is now sent as a voice message.
-- A QQ send that failed was reported to the host as delivered. It is now reported as not visible, so the host can fall back, and text that failed to send is no longer treated as already sent.
-- The approval card always showed an "Always allow" button, even when the host rejects that decision (for example with `ask=always`), so tapping it failed. The card now shows only the decisions the host accepts.
+- Private-chat streaming replies no longer drop the end; failed sends are reported to the host so it can fall back.
+- An expired message id rejected by QQ is resent once as a proactive message.
+- Heartbeat and other messages to the owner are no longer skipped, and wrapped `user:c2c:<OpenID>` targets are accepted.
+- After a WebSocket drop an account reports the disconnect and reconnects; an account that exits with an error releases its gateway and approval handler; the plugin leaves shutdown cleanup to the host instead of exiting the process.
+- Approval buttons no longer send a truncated id or the wrong decision and work in group chats; approval and command authorization results are reported accurately.
+- Text-to-speech replies are no longer sent as images; the `body` of `qqbot_platform_api` accepts any JSON object.
 
 ---
 
