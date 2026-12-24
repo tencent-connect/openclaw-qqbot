@@ -7,6 +7,7 @@
  * 运行方式:  npm test
  */
 import assert from 'node:assert';
+import { dispatchEvent } from '@tencent-connect/qqbot-nodejs/protocol';
 import { assembleBody } from '../src/dispatch/body-assembler.js';
 import type { VoiceTranscript } from '../src/utils/voice-text.js';
 import type { ProcessedAttachments } from '../src/middleware/attachment.js';
@@ -379,6 +380,47 @@ test('斜杠命令：直通 userContent，去除一切装饰', () => {
 // ── 字段语义 · webBody / rawBody / systemPrompt ──────────
 
 group('字段语义');
+
+function assembleForward(elements: unknown[], msgType = 102, quoted = false) {
+  const event = dispatchEvent('GROUP_AT_MESSAGE_CREATE', {
+    author: { member_openid: 'sender' }, content: '[聊天记录]', message_type: msgType, msg_elements: elements,
+  }, 'test');
+  assert.ok(event.action === 'message');
+  const message = event.msg;
+  const state = quoted ? { quote: { source: 'msg_elements', text: '引用原文' } } : {};
+  return assembleBody({ message, state } as never, message as never, fakeAccount);
+}
+
+test('合并转发按顺序保留嵌套正文，不把转发里的命令当成本轮命令', () => {
+  const body = assembleForward([{ content: '摘要', msg_elements: [
+    { content: '/help' }, { msg_elements: [{ content: '会议改到周五' }] },
+  ] }, { content: '收到' }]);
+  assert.match(body.agentBody, /\[Reference message begins\][\s\S]*\/help[\s\S]*会议改到周五[\s\S]*收到/);
+  assert.equal(body.rawBody, '[聊天记录]');
+  assert.equal(body.webBody, '[聊天记录]');
+});
+
+test('合并转发有引用仍带正文，普通引用不重复展开', () => {
+  const elements = [{ content: '引用原文', msg_elements: [{ content: '内层' }] }];
+  const body = assembleForward(elements, 102, true).agentBody;
+  assert.match(body, /内层/);
+  assert.equal(body.split('引用原文').length, 2);
+  assert.doesNotMatch(assembleForward(elements, 103, true).agentBody, /内层/);
+  assert.doesNotMatch(assembleForward(elements, 0).agentBody, /内层/);
+  assert.match(assembleForward([]).agentBody, /聊天记录/);
+});
+
+test('合并转发限制深度、遍历节点数和正文长度', () => {
+  let tree: unknown[] = [{ content: 'too deep' }];
+  for (let i = 0; i < 5; i++) tree = [{ msg_elements: tree }];
+  for (const elements of [tree, [...Array(100).fill({}), { content: 'too many' }],
+    [{ content: 'x'.repeat(31000) + 'too long' }]]) {
+    const body = assembleForward(elements).agentBody;
+    assert.match(body, /truncated/);
+    assert.doesNotMatch(body, /too (deep|many|long)/);
+    assert.ok(body.length < 30200);
+  }
+});
 
 test('rawBody = msg.content 原文，与 sanitized 区分', () => {
   const ctx = makeCtx({

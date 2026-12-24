@@ -272,15 +272,53 @@ function buildDynamicCtx(
     lines.push(`- ASR: ${asrTexts.join(' | ')}`);
   }
 
-  // msg_elements 上下文（仅当非引用消息时解析，避免与 quotePart 重复）
-  if (!quote) {
-    const elementsCtx = buildMsgElementsContext(msg);
-    if (elementsCtx.length > 0) {
-      lines.push(REF_BEGIN, ...elementsCtx, REF_END);
-    }
+  // 合并转发的正文可能在引用摘要下面。普通引用仍由 quotePart 处理。
+  const elementsCtx = msg.msgType === 102
+    ? buildForwardContext(msg.msgElements, quote?.text)
+    : quote ? [] : buildMsgElementsContext(msg);
+  if (elementsCtx.length > 0) {
+    lines.push(REF_BEGIN, ...elementsCtx, REF_END);
   }
 
   return lines.length > 0 ? `${lines.join('\n')}\n\n` : '';
+}
+
+// SDK 只规范化了外层 msgElements，子元素仍使用 QQ 的字段名。
+function buildForwardContext(elements: unknown, quotedText?: string): string[] {
+  const lines: string[] = [];
+  let remaining = 30_000;
+  let nodes = 0;
+  let truncated = false;
+
+  function visit(items: unknown, depth: number): void {
+    if (!Array.isArray(items) || !items.length) return;
+    if (depth > 5) {
+      truncated = true;
+      return;
+    }
+    for (const item of items) {
+      if (++nodes > 100 || remaining <= 0) {
+        truncated = true;
+        return;
+      }
+      if (!item || typeof item !== 'object') continue;
+      const text = typeof item.content === 'string' ? item.content.trim() : '';
+      // 第一项可能已由 quoteRef 作为引用正文呈现。
+      if (text && !(nodes === 1 && text === quotedText?.trim())) {
+        const name = item.author?.username;
+        const sender = typeof name === 'string' && name.trim() ? name.trim() : '未知';
+        const line = `[${sender}] ${text}`;
+        if (line.length > remaining) truncated = true;
+        lines.push(line.slice(0, remaining));
+        remaining -= line.length + 1;
+      }
+      visit(item.msg_elements, depth + 1);
+    }
+  }
+
+  visit(elements, 1);
+  if (truncated) lines.push('[Forwarded messages truncated]');
+  return lines;
 }
 
 /** 从 msg_elements 提取上下文（非引用消息也解析，如被回复的 bot 消息等） */
