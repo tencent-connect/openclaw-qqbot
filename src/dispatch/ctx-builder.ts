@@ -36,8 +36,13 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
   const groupId = convKind === 'group' ? envelope.groupId : undefined;
 
   const processed = ctx.state.processedAttachments as any;
-  const voicePaths = processed?.localMediaPaths?.filter((_: string, i: number) =>
-    processed.localMediaTypes?.[i]?.startsWith('audio/')) ?? [];
+  // 路径和类型先配对再过滤，避免前面的非语音附件让下标错位
+  const voiceMedia = ((processed?.localMediaPaths ?? []) as string[]).flatMap(
+    (localPath: string, i: number) => {
+      const contentType = processed.localMediaTypes?.[i] as string | undefined;
+      return contentType?.startsWith('audio/') ? [{ localPath, contentType }] : [];
+    },
+  );
   const voiceUrls = processed?.remoteMediaUrls?.filter((_: string, i: number) =>
     processed.remoteMediaUrls?.[i]?.startsWith?.('audio/')) ?? [];
 
@@ -87,10 +92,10 @@ export function buildCtxPayload(params: CtxPayloadParams): any {
     command: isSlashCommand
       ? { kind: 'text-slash' as const, body: assembled.rawBody!, authorized: commandAuthorized }
       : undefined,
-    media: voicePaths.length > 0
-      ? voicePaths.map((p: string, i: number) => ({
-          contentType: processed?.localMediaTypes?.[i] ?? 'audio/silk',
-          localPath: p,
+    media: voiceMedia.length > 0
+      ? voiceMedia.map((m, i: number) => ({
+          contentType: m.contentType,
+          localPath: m.localPath,
           url: voiceUrls[i],
         }))
       : voiceUrls.length > 0

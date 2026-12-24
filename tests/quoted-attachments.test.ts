@@ -283,3 +283,29 @@ it('buildCtxPayload 传给宿主的媒体按被引用附件在前、当前消息
   assert.deepEqual(captured?.extra.MediaTypes, ['image/png', 'audio/wav']);
   assert.deepEqual(captured?.extra.MediaUrls, ['https://example.com/quoted-fallback.png', 'https://example.com/current-fallback.png']);
 });
+
+it('buildCtxPayload MP4 在前、WAV 在后时语音仍标 audio/wav', () => {
+  const ctx = {
+    state: {
+      policy: {},
+      processedAttachments: processed(
+        [local('clip.mp4'), local('voice.wav')],
+        ['video/mp4', 'audio/wav'],
+      ),
+    },
+  };
+  const payload = buildCtxPayload({
+    ctx,
+    msg: {},
+    envelope: { chatScope: 'group', groupId: 'group-openid-1', senderId: 'sender-1', messageId: 'msg-1' },
+    route: {},
+    assembled: { rawBody: '' },
+    adapters: { buildInboundContext: (p: unknown) => p },
+  } as never);
+
+  assert.deepEqual(payload.media, [
+    { contentType: 'audio/wav', localPath: local('voice.wav'), url: undefined },
+  ]);
+  assert.deepEqual(payload.extra.MediaPaths, [local('clip.mp4'), local('voice.wav')]);
+  assert.deepEqual(payload.extra.MediaTypes, ['video/mp4', 'audio/wav']);
+});
