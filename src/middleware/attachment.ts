@@ -20,7 +20,7 @@ import {
 import type { MessageAttachment } from '../types.js';
 import { transcribeAudio, resolveSTTConfig } from '../utils/stt.js';
 import { formatVoiceText, formatDuration, type VoiceTranscript, type TranscriptSource } from '../utils/voice-text.js';
-import { downloadRemoteMedia } from '../adapter/media.js';
+import { downloadRemoteMedia, type SavedMedia } from '../adapter/media.js';
 import { getAdapters } from '../adapter/resolve.js';
 
 export { formatVoiceText, formatDuration };
@@ -160,11 +160,8 @@ async function processAttachments(
     }
 
     // other 类型也尝试下载
-    if (url) {
-      const localPath = await downloadMediaFile(url, att.filename, log);
-      return { type: 'other' as const, localPath, url, filename: att.filename ?? att.content_type };
-    }
-    return { type: 'other' as const, localPath: null, url: '', filename: att.filename ?? att.content_type };
+    const saved = url ? await saveAttachment(url, att.filename, log) : null;
+    return { type: 'other' as const, saved, contentType: att.content_type, filename: att.filename ?? att.content_type };
   });
 
   const results = await Promise.all(tasks);
@@ -189,10 +186,10 @@ async function processAttachments(
         remoteMediaUrls.push(result.transcript.remoteUrl);
       }
     } else if (result.type === 'other') {
-      if (result.localPath) {
-        otherParts.push(`[Attachment: ${result.localPath}]`);
-        localMediaPaths.push(result.localPath);
-        localMediaTypes.push('application/octet-stream');
+      if (result.saved) {
+        otherParts.push(`[Attachment: ${result.saved.path}]`);
+        localMediaPaths.push(result.saved.path);
+        localMediaTypes.push(resolveFileType(result.contentType, result.saved.contentType));
       } else {
         otherParts.push(`[Attachment: ${result.filename}]`);
       }
@@ -337,11 +334,27 @@ function cfg2stt(sttCfg: NonNullable<ReturnType<typeof resolveSTTConfig>>): Reco
 
 // ── 文件工具 ──
 
+function resolveFileType(declared?: string, saved?: string): string {
+  const mime = (value?: string) => value?.split(';', 1)[0]?.trim().toLowerCase();
+  const type = mime(declared);
+  // QQ 未指明具体类型时才参考保存结果，其他文件仍使用二进制兜底。
+  const effective = !type || type === 'application/octet-stream' ? mime(saved) : type;
+  return effective === 'video/mp4' ? effective : 'application/octet-stream';
+}
+
 async function downloadMediaFile(
   url: string,
   filename?: string,
   log?: Log,
 ): Promise<string | null> {
+  return (await saveAttachment(url, filename, log))?.path ?? null;
+}
+
+async function saveAttachment(
+  url: string,
+  filename?: string,
+  log?: Log,
+): Promise<SavedMedia | null> {
   // 仅允许 HTTPS（安全策略）
   if (!url.startsWith('https://')) {
     log?.debug?.(`Skipping non-HTTPS URL: ${url.slice(0, 80)}`);
@@ -357,7 +370,7 @@ async function downloadMediaFile(
       timeoutMs: 120_000,
     });
     log?.debug?.(`Downloaded: ${result.path}`);
-    return result.path;
+    return result;
   } catch (err) {
     log?.error(`Download failed: ${url.slice(0, 80)} — ${err instanceof Error ? err.message : String(err)}`);
     return null;

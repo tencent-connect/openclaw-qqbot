@@ -13,13 +13,15 @@ import { getQQBotMediaDir } from '../utils/platform.js';
 
 const req = createRequire(__filename);
 
+export type SavedMedia = { path: string; contentType?: string };
+
 type SaveRemoteMedia = (opts: {
   url: string;
   subdir?: string;
   originalFilename?: string;
   maxBytes?: number;
   timeoutMs?: number;
-}) => Promise<{ path: string }>;
+}) => Promise<SavedMedia>;
 
 let _save: SaveRemoteMedia | null | undefined;
 
@@ -29,7 +31,7 @@ export function downloadRemoteMedia(opts: {
   originalFilename?: string;
   maxBytes?: number;
   timeoutMs?: number;
-}): Promise<{ path: string }> {
+}): Promise<SavedMedia> {
   if (_save === undefined) {
     try {
       const mod = req('openclaw/plugin-sdk/media-runtime') as { saveRemoteMedia: SaveRemoteMedia };
