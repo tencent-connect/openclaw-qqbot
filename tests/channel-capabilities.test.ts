@@ -114,3 +114,37 @@ it('带语音标记的回复里，图片和视频不按语音发送', async () =
   await qqbotPlugin.outbound?.sendMedia?.(sendMediaContext('https://example.com/a.mp4', true));
   assert.deepEqual(sendMediaCalls, [{ mediaKind: undefined }, { mediaKind: undefined }]);
 });
+
+// ── 配对适配器 ──
+
+const { sendTextCalls } = vi.hoisted(() => ({
+  sendTextCalls: [] as Array<{ to: string; text: string; accountId?: string }>,
+}));
+vi.mock('../src/outbound/outbound-service.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/outbound/outbound-service.js')>()),
+  sendText: vi.fn(async (params: { to: string; text: string; accountId?: string }) => {
+    sendTextCalls.push({ to: params.to, text: params.text, accountId: params.accountId });
+    return { messageId: 'sent' };
+  }),
+}));
+
+it('声明配对适配器，供宿主列出配对通道和发送审批通知', () => {
+  assert.equal(qqbotPlugin.pairing?.idLabel, 'qqbotOpenId');
+});
+
+it('配对条目按 allowFrom 口径归一化', () => {
+  assert.equal(qqbotPlugin.pairing?.normalizeAllowEntry?.(' qqbot:e4f5a6b7 '), 'E4F5A6B7');
+});
+
+it('审批通过后向用户私聊发送通过提示', async () => {
+  sendTextCalls.length = 0;
+  await qqbotPlugin.pairing?.notifyApproval?.({
+    cfg: { channels: { qqbot: { appId: 'app' } } } as OpenClawConfig,
+    id: 'E4F5A6B7C8D9012345678901ABCDEF01',
+  });
+  assert.deepEqual(sendTextCalls, [{
+    to: 'qqbot:c2c:E4F5A6B7C8D9012345678901ABCDEF01',
+    text: '✅ OpenClaw access approved. Send a message to start chatting.',
+    accountId: 'default',
+  }]);
+});

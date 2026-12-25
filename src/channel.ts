@@ -44,6 +44,7 @@ import { isApprovalPayload } from './features/approval-utils.js';
 import { createQQBotApprovalCapability } from './features/approval-native.js';
 import { loadNativeApprovalSdk } from './adapter/gateway.js';
 import { stripMentionText } from './utils/mention.js';
+import { normalizeAllowFromEntry } from './auth/admin-allowlist.js';
 import {
   authorizeApprovalAction,
   resolveApprovalAvailability,
@@ -53,6 +54,9 @@ import {
 
 /** QQ Bot 单条消息文本长度上限 */
 export const TEXT_CHUNK_LIMIT = 5000;
+
+/** 配对通过后发给用户的提示，与宿主 PAIRING_APPROVED_MESSAGE 文案一致 */
+const PAIRING_APPROVED_MESSAGE = '✅ OpenClaw access approved. Send a message to start chatting.';
 
 /** 探测结果：undefined 表示还没探测，null 表示宿主不支持原生审批 */
 let approvalCapability: ReturnType<typeof createQQBotApprovalCapability> | null | undefined;
@@ -350,6 +354,26 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
         outLog.warn('sendMedia: voice could not be sent as a voice message, sent as a file instead');
       }
       return { channel: 'qqbot' as const, messageId: result.messageId ?? '' };
+    },
+  },
+
+  // ── 配对 ──
+  // 宿主靠它列出可配对通道并在审批通过后通知用户；审批本身由宿主执行
+  pairing: {
+    idLabel: 'qqbotOpenId',
+    // 与 allowFrom 的归一化口径一致：去空白、剥离 qqbot: 前缀、转大写
+    normalizeAllowEntry: (entry: string) => normalizeAllowFromEntry(entry),
+    notifyApproval: async ({ cfg, id, accountId }) => {
+      const account = resolveQQBotAccount(cfg, accountId ?? undefined);
+      const peerId = id.trim();
+      const to = /^(qqbot:)?(c2c|group):/i.test(peerId) ? peerId : `qqbot:c2c:${peerId}`;
+      const result = await sendText({
+        to,
+        text: PAIRING_APPROVED_MESSAGE,
+        accountId: account.accountId,
+        account,
+      });
+      if (result.error) throw new Error(result.error);
     },
   },
 

@@ -118,7 +118,12 @@ async function checkPairingMode(
       channel: 'qqbot',
       accountId: opts.accountId,
     });
-    if (storeIds.includes(opts.senderId) || storeIds.includes('*')) {
+    // 历史条目可能大小写或前缀不一致，按 allowFrom 的归一化口径比较
+    const senderKey = normalizeAllowFromEntry(opts.senderId);
+    const matched = storeIds.some(
+      (entry) => entry === WILDCARD_ALLOW_FROM_ENTRY || normalizeAllowFromEntry(entry) === senderKey,
+    );
+    if (matched) {
       await next();
       return;
     }
@@ -128,19 +133,11 @@ async function checkPairingMode(
       id: opts.senderId,
       accountId: opts.accountId,
     });
-    const frameworkReply = api.buildReply({
+    // 宿主的配对回复已包含审批命令 openclaw pairing approve qqbot <code>
+    const reply = api.buildReply({
       code: challenge.code,
       channel: 'qqbot',
     });
-    const reply = [
-      frameworkReply,
-      '',
-      'QQ 管理员可直接执行：',
-      '',
-      '```',
-      `/bot-pairing approve ${challenge.code}`,
-      '```',
-    ].join('\n');
 
     ctx.log?.info?.(`[access] pairing required for ${opts.senderId}`);
     await ctx.bot.sendText(ctx.replyTarget, reply).catch(() => {/* ignore */});

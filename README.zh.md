@@ -616,7 +616,7 @@ openclaw message send --channel "qqbot" \
 |------|------|
 | `"allowlist"`（默认） | 仅 `allowFrom` 中的 OpenID 可用；**`allowFrom` 为空时所有人被拒** |
 | `"open"` | 所有人均可私聊（管理指令仍要求上面的管理名单） |
-| `"pairing"` | 陌生用户会收到配对码，由管理员执行 `/bot-pairing approve <配对码>` 放行 |
+| `"pairing"` | 陌生用户会收到配对码，由管理员在宿主机器执行 `openclaw pairing approve qqbot <配对码>` 放行；私聊发 `/bot-pairing approve <配对码>` 可查看该命令 |
 | `"disabled"` | 完全禁用私聊 |
 
 ```json

@@ -472,6 +472,30 @@ declare module "openclaw/plugin-sdk" {
   }
 
   /**
+   * 频道配对适配器
+   * 宿主用来列出可配对通道，并在审批通过后通知用户。
+   */
+  export interface ChannelPairingAdapter {
+    /** 配对请求中发送者 ID 的展示名 */
+    idLabel: string;
+    /** 归一化写入 allowFrom 的审批条目 */
+    normalizeAllowEntry?: (entry: string) => string;
+    /** 从本地配对请求推导持久化的审批条目 */
+    resolveApprovalStoreEntry?: (request: {
+      id: string;
+      meta?: Record<string, string>;
+    }) => string | null | undefined;
+    /** 审批通过后通知用户 */
+    notifyApproval?: (params: {
+      cfg: OpenClawConfig;
+      id: string;
+      accountId?: string;
+      meta?: Record<string, string>;
+      runtime?: unknown;
+    }) => Promise<void>;
+  }
+
+  /**
    * 频道插件接口（泛型）
    */
   export interface ChannelPlugin<TAccount = unknown> {
@@ -495,6 +519,8 @@ declare module "openclaw/plugin-sdk" {
     actions?: ChannelMessageActionsAdapter;
     /** Outbound 配置 */
     outbound?: ChannelPluginOutbound;
+    /** 配对适配器（宿主列出配对通道、审批后通知） */
+    pairing?: ChannelPairingAdapter;
     /** Gateway 配置 */
     gateway?: ChannelPluginGateway<TAccount>;
     /** 群消息策略适配器 */
