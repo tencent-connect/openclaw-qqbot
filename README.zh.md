@@ -266,6 +266,8 @@ AI 可直接发送视频，支持本地文件和公网 URL。
 | `/bot-approve reset` | 恢复框架默认值 |
 | `/bot-approve status` | 查看当前审批配置 |
 
+OpenClaw 2026.5.30 及以上会写入 `tools.exec.mode`（`on` → `ask`，`off` → `full`）；`always` 没有等价的 `mode`，会以兼容字段 `security = allowlist`、`ask = always` 保存并移除 `mode`。旧版宿主继续使用 `security`/`ask`，`status` 与 `reset` 同时兼容两种配置。
+
 #### `/bot-clear-storage` — 清理通过 QQBot 对话产生的文件以及下载的资源（保存在 OpenClaw 运行环境的主机上）
 
 `/bot-clear-storage` 列出对话产生的文件以及下载的资源目录里的文件，使用`/bot-clear-storage -- force`确定删除。

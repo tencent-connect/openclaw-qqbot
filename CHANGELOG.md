@@ -36,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - After a WebSocket drop an account reports the disconnect and reconnects; an account that exits with an error releases its gateway and approval handler; the plugin leaves shutdown cleanup to the host instead of exiting the process.
 - Approval buttons no longer send a truncated id or the wrong decision and work in group chats; approval and command authorization results are reported accurately.
 - Text-to-speech replies are no longer sent as images; the `body` of `qqbot_platform_api` accepts any JSON object.
+- DM pairing is approved on the host: an admin runs `openclaw pairing approve qqbot <code>` and the host notifies the user; `/bot-pairing approve` now shows that command.
+- `/bot-approve` supports the host's `tools.exec.mode` (`on` → `ask`, `off` → `full`, `always` keeps `security`/`ask`); older hosts still get `security`/`ask`.
 
 ---
 

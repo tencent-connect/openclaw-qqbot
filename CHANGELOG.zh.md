@@ -36,6 +36,8 @@
 - WebSocket 断开后如实显示未连接并自动重连；以错误退出的账户会释放网关和审批处理器；插件不再自行退出进程，关停清理交由宿主完成。
 - 审批按钮不再传出截断的 ID 或错误的决定，群聊里也可用；审批和命令授权结果如实上报。
 - 文字转语音不再被当作图片发送；`qqbot_platform_api` 的 `body` 可传任意 JSON 对象。
+- 私聊配对改由宿主审批：管理员在宿主机器执行 `openclaw pairing approve qqbot <配对码>`，批准后由宿主通知用户；`/bot-pairing approve` 改为提示该命令。
+- `/bot-approve` 兼容新宿主的 `tools.exec.mode`（`on` → `ask`，`off` → `full`，`always` 保留 `security`/`ask`），旧版宿主仍写 `security`/`ask`。
 
 ---
 
