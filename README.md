@@ -190,7 +190,7 @@ The plugin provides built-in slash commands that are intercepted before reaching
 
 #### 🔑 Command Authorization
 
-Admin commands (`/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`) and approval buttons are limited to the admin list: the account's `allowFrom`, or host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, bare `"<OpenID>"`). `open`, `"*"` and an empty `allowFrom` only decide who can chat. `ownerAllowFrom` entries do not open chat access: with `dmPolicy` set to `allowlist` the sender must also be in `allowFrom`. They matter for `open` / `pairing` private chats, for groups admitted by `groupAllowFrom`, and for approval buttons and the group mode toggle. Send `/bot-me` to see your OpenID.
+Admin commands (`/bot-logs`, `/bot-approve`, `/bot-clear-storage`, `/bot-streaming`, `/bot-group-always`, `/bot-upgrade`, `/bot-pairing approve`) and approval buttons are limited to the admin list: the account's `allowFrom`, or host `commands.ownerAllowFrom` entries for this account (`"qqbot:<OpenID>"`, `"account:qqbot:<accountId>:<OpenID>"`, `"<OpenID>"`). `open`, `"*"` and an empty `allowFrom` only decide chat access; `ownerAllowFrom` does not open chat access. Send `/bot-me` to see your OpenID. Setting `configWrites: false` (account value wins) disables online config changes; read-only operations still work, and config must be edited manually in the config file.
 
 #### `/bot-ping` — Latency Test
 
@@ -283,7 +283,7 @@ On OpenClaw 2026.5.30 and later, the command writes `tools.exec.mode` (`on` → 
 >
 > **QQBot**: 🤖 Group autonomous mode: ❌ @mention required
 
-Toggle group @trigger behavior at runtime — changes persist instantly, no restart needed:
+Toggle group @trigger behavior at runtime — changes persist instantly, no manual restart needed (the host reloads or briefly reconnects the channel):
 
 | Subcommand | Description |
 |------------|-------------|
@@ -292,6 +292,22 @@ Toggle group @trigger behavior at runtime — changes persist instantly, no rest
 | `/bot-group-always` (no arg) | View current setting |
 
 > ⚠️ This command modifies the account-level `defaultRequireMention`. It has lower priority than per-group `groups.{groupId}.requireMention` settings.
+
+#### `/bot-streaming` — Streaming Replies Toggle
+
+> **You**: `/bot-streaming`
+>
+> **QQBot**: 🌊 Streaming status: ✅ Enabled — streaming replies are only available in C2C private chats.
+
+Turns streaming replies for private chats on or off. The change is written immediately to the account's `streaming` config (`{ "mode": "partial" }` / `{ "mode": "off" }`), with no manual restart:
+
+| Subcommand | Description |
+|------------|-------------|
+| `/bot-streaming on` | Enable streaming replies |
+| `/bot-streaming off` | Disable streaming replies |
+| `/bot-streaming` (no arg) | View current status |
+
+> ⚠️ Streaming replies are only available in C2C private chats. It is off when unconfigured; the setup wizard writes `{ "mode": "partial" }` by default. The host reloads or briefly reconnects the channel after the change.
 
 ---
 

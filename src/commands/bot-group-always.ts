@@ -1,7 +1,7 @@
 import type { SlashCommand } from '@tencent-connect/qqbot-nodejs';
 import type { PluginRuntime } from 'openclaw/plugin-sdk';
 import type { ResolvedQQBotAccount } from '../types.js';
-import { updateAccountConfig, checkCommandAuth } from './config-util.js';
+import { updateAccountConfig, checkCommandAuth, readLiveAccountConfig, syncAccountConfig } from './config-util.js';
 
 /** /bot-group-always — 修改群消息默认响应模式 */
 export function botGroupAlways(account: ResolvedQQBotAccount, getRuntime: () => PluginRuntime): SlashCommand {
@@ -20,7 +20,7 @@ export function botGroupAlways(account: ResolvedQQBotAccount, getRuntime: () => 
     ].join('\n'),
     handler: async (ctx) => {
       const arg = (Array.isArray(ctx.command.args) ? ctx.command.args.join(' ') : String(ctx.command.args ?? '')).trim().toLowerCase();
-      const currentRequireMention = account.config.defaultRequireMention ?? true;
+      const currentRequireMention = readLiveAccountConfig(account, getRuntime).defaultRequireMention ?? true;
 
       // 无参数 → 查看状态
       if (!arg) {
@@ -48,7 +48,7 @@ export function botGroupAlways(account: ResolvedQQBotAccount, getRuntime: () => 
       if (error) return error;
 
       // 更新内存中的配置
-      account.config.defaultRequireMention = newRequireMention;
+      syncAccountConfig(account, { defaultRequireMention: newRequireMention });
 
       return [
         `✅ 群自主发言已设置为 ${newRequireMention ? '**off**（仅被 @ 时回复）' : '**on**（AI 自主判断何时发言）'}`,

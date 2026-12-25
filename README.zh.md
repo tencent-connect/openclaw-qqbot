@@ -185,7 +185,7 @@ AI 可直接发送视频，支持本地文件和公网 URL。
 
 #### 🔑 指令鉴权
 
-管理指令（`/bot-logs`、`/bot-approve`、`/bot-clear-storage`、`/bot-streaming`、`/bot-group-always`、`/bot-upgrade`、`/bot-pairing approve`）和审批按钮仅限管理名单：账户的 `allowFrom`，或宿主 `commands.ownerAllowFrom` 中适用于本账户的条目（`"qqbot:<OpenID>"`、`"account:qqbot:<账户ID>:<OpenID>"`、不带前缀的 `"<OpenID>"`）。`open`、`"*"` 和空的 `allowFrom` 只决定谁可以聊天。`ownerAllowFrom` 条目不放开聊天准入：`dmPolicy` 为 `allowlist` 时，发送者必须同时在 `allowFrom` 中；它在 `open` / `pairing` 私聊、被 `groupAllowFrom` 放行的群，以及审批按钮和群消息模式开关上才单独起作用。发送 `/bot-me` 可查看自己的 OpenID。
+管理指令（`/bot-logs`、`/bot-approve`、`/bot-clear-storage`、`/bot-streaming`、`/bot-group-always`、`/bot-upgrade`、`/bot-pairing approve`）和审批按钮仅限管理名单：账户的 `allowFrom`，或宿主 `commands.ownerAllowFrom` 中适用于本账户的条目（`"qqbot:<OpenID>"`、`"account:qqbot:<账户ID>:<OpenID>"`、`"<OpenID>"`）。`open`、`"*"` 和空的 `allowFrom` 只决定聊天准入，`ownerAllowFrom` 不放开聊天。发送 `/bot-me` 可查看自己的 OpenID。设置 `configWrites: false`（账户级优先）可禁止在线修改配置，只读操作不受影响，修改配置需手动编辑配置文件。
 
 #### `/bot-ping` — 延迟测试
 
@@ -278,7 +278,7 @@ OpenClaw 2026.5.30 及以上会写入 `tools.exec.mode`（`on` → `ask`，`off`
 >
 > **QQBot**：🤖 群自主发言状态：❌ 仅被 @ 时回复
 
-运行时动态切换群聊默认 @触发行为，修改即时持久化，无需重启：
+运行时动态切换群聊默认 @触发行为，修改即时持久化，无需手动重启（宿主会自动重载或短时重连频道）：
 
 | 子命令 | 说明 |
 |--------|------|
@@ -287,6 +287,22 @@ OpenClaw 2026.5.30 及以上会写入 `tools.exec.mode`（`on` → `ask`，`off`
 | `/bot-group-always`（无参数） | 查看当前设置 |
 
 > ⚠️ 此指令修改账户级 `defaultRequireMention`，优先级低于具体群的 `groups.{groupId}.requireMention` 配置。
+
+#### `/bot-streaming` — 流式消息开关
+
+> **你**：`/bot-streaming`
+>
+> **QQBot**：🌊 流式消息状态: ✅ 已启用 — 流式消息仅支持 C2C（私聊）场景。
+
+一键开启或关闭私聊流式回复，修改即时写入账户配置 `streaming`（`{ "mode": "partial" }` / `{ "mode": "off" }`），无需手动重启：
+
+| 子命令 | 说明 |
+|--------|------|
+| `/bot-streaming on` | 开启流式消息 |
+| `/bot-streaming off` | 关闭流式消息 |
+| `/bot-streaming`（无参数） | 查看当前状态 |
+
+> ⚠️ 流式消息仅支持 C2C（私聊）场景；未配置时默认关闭，安装向导会默认写入 `{ "mode": "partial" }`。配置变更后宿主会自动重载或短时重连频道。
 
 ---
 

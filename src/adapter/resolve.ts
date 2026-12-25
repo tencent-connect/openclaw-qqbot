@@ -215,18 +215,23 @@ export function resolveRuntimeAdapters(
 
   const persistConfig: RuntimeAdapters['persistConfig'] = rawMutateConfig
     ? async (mutator: (cfg: any) => any) => {
-        // 新版 API：mutate 回调接收当前 config，可直接修改或返回新对象
+        // 新版 API：mutate 回调接收源配置副本；宿主只认 draft，返回新对象时把内容搬回 draft
         await rawMutateConfig({
-          afterWrite: 'hot-reload',
-          mutate: mutator,
+          base: 'source',
+          afterWrite: { mode: 'auto' },
+          mutate: (draft: Record<string, unknown>) => {
+            const result = mutator(draft);
+            replaceConfigObject(draft, result);
+          },
         });
       }
     : rawWriteConfig && getConfig
       ? async (mutator: (cfg: any) => any) => {
           // 旧版 API：先读取当前 config → 应用 mutator → 整体写入
           const current = JSON.parse(JSON.stringify(getConfig()));
-          mutator(current);
-          await rawWriteConfig(current);
+          const result = mutator(current);
+          const next = result && typeof result === 'object' && result !== current ? result : current;
+          await rawWriteConfig(next);
         }
       : null;
 
@@ -297,6 +302,13 @@ export function getAdapters(
   return _cachedAdapters;
 }
 
+/** 将 mutator 返回的新配置对象内容覆盖到宿主 draft 上（宿主忽略 mutate 返回值） */
+function replaceConfigObject(draft: Record<string, unknown>, result: unknown): void {
+  if (!result || typeof result !== 'object' || result === draft) return;
+  for (const key of Object.keys(draft)) delete draft[key];
+  Object.assign(draft, result as Record<string, unknown>);
+}
+
 /**
  * 持久化配置（auth.login 场景，兼容高低版本）。
  *
@@ -308,14 +320,17 @@ export function getAdapters(
 export async function persistAuthConfig(
   runtime: Record<string, unknown>,
   cfg: Record<string, unknown>,
-  afterWrite = 'restart',
+  afterWrite: 'restart' | 'auto' = 'restart',
 ): Promise<void> {
   const config: Record<string, unknown> | undefined = runtime.config as any;
 
   if (typeof config?.mutateConfigFile === 'function') {
     await (config.mutateConfigFile as Function)({
-      mutate: () => cfg,
-      afterWrite,
+      base: 'source',
+      afterWrite: afterWrite === 'restart'
+        ? { mode: 'restart', reason: 'qqbot credentials updated' }
+        : { mode: 'auto' },
+      mutate: (draft: Record<string, unknown>) => replaceConfigObject(draft, cfg),
     });
     return;
   }

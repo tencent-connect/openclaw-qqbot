@@ -38,6 +38,8 @@
 - 文字转语音不再被当作图片发送；`qqbot_platform_api` 的 `body` 可传任意 JSON 对象。
 - 私聊配对改由宿主审批：管理员在宿主机器执行 `openclaw pairing approve qqbot <配对码>`，批准后由宿主通知用户；`/bot-pairing approve` 改为提示该命令。
 - `/bot-approve` 兼容新宿主的 `tools.exec.mode`（`on` → `ask`，`off` → `full`，`always` 保留 `security`/`ask`），旧版宿主仍写 `security`/`ask`。
+- `/bot-streaming`、`/bot-group-always` 不再改写宿主只读配置快照导致报错，状态与切换结果以宿主最新配置为准；未配置 `streaming` 时状态显示未启用。
+- 支持 `configWrites: false` 关闭账户的在线配置写入，配置类指令会直接提示已禁用。
 
 ---
 
