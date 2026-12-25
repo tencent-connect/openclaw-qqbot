@@ -377,7 +377,10 @@ openclaw plugins uninstall qqbot
 openclaw plugins uninstall openclaw-qqbot
 
 # Install latest
-openclaw plugins install @tencent-connect/openclaw-qqbot@latest
+openclaw plugins install npm:@tencent-connect/openclaw-qqbot@latest --force --accept-capabilities
+
+# Or upgrade an existing install
+openclaw plugins update openclaw-qqbot --accept-capabilities
 
 # Configure channel (pick one)
 # Option 1: Scan QR code to log in
@@ -391,6 +394,8 @@ openclaw channels add --channel qqbot --token "AppID:AppSecret"
 # Start / restart
 openclaw gateway restart
 ```
+
+> **Note:** The `npm:` source prefix requires OpenClaw >= 2026.9.5 (from 2026.11.5, bare scoped names resolve via ClawHub instead of npm). `--force` requires >= 2026.4.5, and `--accept-capabilities` requires >= 2026.8.0. On older versions, drop unsupported flags and install with the bare spec `@tencent-connect/openclaw-qqbot@latest`.
 
 ### Step 3 — Test
 

@@ -374,7 +374,10 @@ openclaw plugins uninstall qqbot
 openclaw plugins uninstall openclaw-qqbot
 
 # 安装最新版本
-openclaw plugins install @tencent-connect/openclaw-qqbot@latest
+openclaw plugins install npm:@tencent-connect/openclaw-qqbot@latest --force --accept-capabilities
+
+# 或升级已安装版本
+openclaw plugins update openclaw-qqbot --accept-capabilities
 
 # 配置通道（二选一，选择一个即可）
 # 方式 1：扫码登录
@@ -388,6 +391,8 @@ openclaw channels add --channel qqbot --token "AppID:AppSecret"
 # 启动 / 重启
 openclaw gateway restart
 ```
+
+> **说明：** `npm:` 源前缀需要 OpenClaw >= 2026.9.5（2026.11.5 起裸 scoped 包名会按 ClawHub 解析而非 npm）；`--force` 需要 >= 2026.4.5，`--accept-capabilities` 需要 >= 2026.8.0。旧版本请去掉不支持的参数，并使用裸包名 `@tencent-connect/openclaw-qqbot@latest` 安装。
 
 ### 第三步 — 测试
 
