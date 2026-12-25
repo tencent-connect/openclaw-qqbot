@@ -1,10 +1,8 @@
 import type { SlashCommand } from '@tencent-connect/qqbot-nodejs';
-import type { PluginRuntime } from 'openclaw/plugin-sdk';
-import { getPairingApi } from '../adapter/pairing.js';
 import { checkCommandAuth } from './config-util.js';
 
-/** /bot-pairing — DM 配对审批管理 */
-export function botPairing(_getRuntime: () => PluginRuntime): SlashCommand {
+/** /bot-pairing — DM 配对审批指引 */
+export function botPairing(): SlashCommand {
   return {
     name: 'bot-pairing',
     description: '管理 DM 配对审批',
@@ -12,7 +10,7 @@ export function botPairing(_getRuntime: () => PluginRuntime): SlashCommand {
     hidden: true,
     usage: `/bot-pairing approve <code>
 
-批准指定配对码，允许对应用户私聊机器人。
+查看在宿主机器上批准配对码的命令。
 配对码由用户首次私聊时自动生成。`,
     authorized: checkCommandAuth,
     handler: async (ctx) => {
@@ -25,33 +23,15 @@ export function botPairing(_getRuntime: () => PluginRuntime): SlashCommand {
         return '⚠️ 用法: /bot-pairing approve <配对码>';
       }
 
-      const api = getPairingApi();
-      if (!api) {
-        return '⚠️ 当前 OpenClaw 版本不支持配对审批功能。';
-      }
-
-      try {
-        const result = await api.approveCode({
-          channel: 'qqbot',
-          code,
-        });
-
-        if (!result?.id) {
-          return [
-            `⚠️ 配对码 \`${code}\` 无效或已过期。`,
-            '',
-            '每个配对码有效期为 1 小时。',
-          ].join('\n');
-        }
-
-        return [
-          '✅ 已批准用户访问。',
-          '',
-          `用户 ID: \`${result.id}\``,
-        ].join('\n');
-      } catch (err) {
-        return `❌ 审批失败: ${(err as Error).message}`;
-      }
+      return [
+        '⚠️ 配对审批需要在 OpenClaw 宿主机器上执行：',
+        '',
+        '```bash',
+        `openclaw pairing approve qqbot ${code.toUpperCase()}`,
+        '```',
+        '',
+        '每个配对码有效期为 1 小时，过期后让用户重新发消息获取新的配对码。',
+      ].join('\n');
     },
   };
 }

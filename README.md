@@ -619,7 +619,7 @@ Besides `requireMention`, each group supports these settings:
 |--------|-------------|
 | `"allowlist"` (default) | Only `allowFrom` OpenIDs are allowed; an **empty `allowFrom` denies everyone** |
 | `"open"` | Everyone can chat (admin commands still require the admin list above) |
-| `"pairing"` | Unknown users get a pairing code that an admin approves with `/bot-pairing approve <code>` |
+| `"pairing"` | Unknown users get a pairing code that an admin approves on the host with `openclaw pairing approve qqbot <code>`; `/bot-pairing approve <code>` in chat shows that command |
 | `"disabled"` | Private chats are disabled entirely |
 
 ```json
