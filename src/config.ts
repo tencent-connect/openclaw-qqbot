@@ -410,3 +410,50 @@ export function applyQQBotAccountConfig(
 
   return next;
 }
+
+// ── 账户条目查找与写入开关 ──
+
+function asConfigRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+}
+
+/** 在 accounts 中查找账户键：精确匹配优先，其次忽略大小写和首尾空白 */
+export function findAccountConfigKey(
+  accounts: unknown,
+  accountId: string,
+): string | undefined {
+  const record = asConfigRecord(accounts);
+  if (!record) return undefined;
+  if (accountId in record && asConfigRecord(record[accountId])) return accountId;
+  const normalized = accountId.trim().toLowerCase();
+  if (!normalized) return undefined;
+  for (const key of Object.keys(record)) {
+    if (key.trim().toLowerCase() === normalized && asConfigRecord(record[key])) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+/** 读取 accounts 中对应账户的配置条目 */
+export function findAccountConfigEntry(
+  accounts: unknown,
+  accountId: string,
+): Record<string, unknown> | undefined {
+  const key = findAccountConfigKey(accounts, accountId);
+  return key ? asConfigRecord((accounts as Record<string, unknown>)[key]) : undefined;
+}
+
+/**
+ * 检查通道配置写入开关：账户级 configWrites 优先，未设置回退顶层 channels.qqbot.configWrites。
+ * 未配置时默认允许，对齐宿主 resolveChannelConfigWrites。
+ */
+export function isConfigWritesEnabled(cfg: unknown, accountId = 'default'): boolean {
+  const channels = asConfigRecord(asConfigRecord(cfg)?.channels);
+  const qqbot = asConfigRecord(channels?.qqbot);
+  if (!qqbot) return true;
+  const account = findAccountConfigEntry(qqbot.accounts, accountId);
+  const accountValue = account?.configWrites;
+  if (accountValue !== undefined) return accountValue !== false;
+  return qqbot.configWrites !== false;
+}

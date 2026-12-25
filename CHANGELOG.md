@@ -38,6 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Text-to-speech replies are no longer sent as images; the `body` of `qqbot_platform_api` accepts any JSON object.
 - DM pairing is approved on the host: an admin runs `openclaw pairing approve qqbot <code>` and the host notifies the user; `/bot-pairing approve` now shows that command.
 - `/bot-approve` supports the host's `tools.exec.mode` (`on` → `ask`, `off` → `full`, `always` keeps `security`/`ask`); older hosts still get `security`/`ask`.
+- `/bot-streaming` and `/bot-group-always` no longer fail when the host's config snapshot is read-only; status and replies read the host's latest config. When `streaming` is unconfigured, status reports disabled.
+- Support `configWrites: false` to disable online config writes per account; config commands reply that writes are disabled.
 
 ---
 

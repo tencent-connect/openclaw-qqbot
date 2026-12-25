@@ -40,7 +40,7 @@ export function buildCommandList(account: ResolvedQQBotAccount, opts: CommandBui
     botLogs(opts.getRuntime()),
     botStreaming(account, opts.getRuntime),
     botClearStorage(account),
-    botApprove(opts.getRuntime),
+    botApprove(account, opts.getRuntime),
     botGroupAlways(account, opts.getRuntime),
     botPairing(),
   );

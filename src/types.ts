@@ -76,6 +76,8 @@ export interface WebhookTransportConfig {
  */
 export interface QQBotAccountConfig {
   enabled?: boolean;
+  /** 是否允许通过聊天指令在线修改配置（默认 true；设为 false 后仅允许手动编辑配置文件） */
+  configWrites?: boolean;
   name?: string;
   appId?: string;
   clientSecret?: string;

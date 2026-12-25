@@ -1,5 +1,6 @@
 import type { SlashCommand } from '@tencent-connect/qqbot-nodejs';
 import type { PluginRuntime } from 'openclaw/plugin-sdk';
+import type { ResolvedQQBotAccount } from '../types.js';
 import { getAdapters } from '../adapter/resolve.js';
 import { updateGlobalConfig, checkCommandAuth } from './config-util.js';
 
@@ -200,7 +201,7 @@ function presetReply(arg: string, preset: ExecPreset, useMode: boolean): string 
 }
 
 /** /bot-approve — 管理命令执行审批配置 */
-export function botApprove(getRuntime: () => PluginRuntime): SlashCommand {
+export function botApprove(account: ResolvedQQBotAccount, getRuntime: () => PluginRuntime): SlashCommand {
   return {
     name: 'bot-approve',
     description: '管理命令执行审批配置',
@@ -244,11 +245,11 @@ export function botApprove(getRuntime: () => PluginRuntime): SlashCommand {
       }
 
       // on / off / always → 写入预设
-      const preset = PRESETS[arg];
+      const preset = Object.hasOwn(PRESETS, arg) ? PRESETS[arg] : undefined;
       if (preset) {
         const error = await updateGlobalConfig(getRuntime, (cfg) => {
           updateExecPolicy(cfg, (exec) => applyExecPreset(exec, preset, useMode));
-        });
+        }, account);
         if (error) return error;
         return presetReply(arg, preset, useMode);
       }
@@ -261,7 +262,7 @@ export function botApprove(getRuntime: () => PluginRuntime): SlashCommand {
             delete exec.security;
             delete exec.ask;
           });
-        });
+        }, account);
         if (error) return error;
 
         return [

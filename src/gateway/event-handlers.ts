@@ -19,7 +19,7 @@ import { recordKnownUser } from '../features/proactive.js';
 import { noteInboundMessage } from '../outbound/passive-msgid.js';
 import { getAdapters } from '../adapter/resolve.js';
 import { isPolicyAdmin, resolveOwnerAdminEntriesFromRuntime } from '../auth/admin-allowlist.js';
-import { resolveGroupConfigFromAccount, resolveGroupPolicy, resolveMentionPatterns } from '../config.js';
+import { findAccountConfigKey, isConfigWritesEnabled, resolveGroupConfigFromAccount, resolveGroupPolicy, resolveMentionPatterns } from '../config.js';
 import { getPackageVersion } from '../utils/pkg-version.js';
 import { getOpenClawVersion } from '../bot-instance.js';
 import { runOncePerMessage } from './ingress-dedupe.js';
@@ -223,6 +223,12 @@ export async function handleConfigUpdate(
     return;
   }
 
+  const liveCfg = getAdapters(runtime).getConfig?.();
+  if (liveCfg && !isConfigWritesEnabled(liveCfg, account.accountId)) {
+    log.warn(`interaction update denied: config writes disabled group=${groupOpenid} account=${account.accountId}`);
+    return;
+  }
+
   try {
     await setGroupRequireMention(runtime, account.accountId, groupOpenid, update.require_mention === 'mention');
     log.info(`interaction: group=${groupOpenid} operator=${operatorId} requireMention=${update.require_mention}`);
@@ -332,10 +338,25 @@ function setGroupRequireMention(
 ): Promise<void> {
   const adapters = getAdapters(runtime);
   return adapters.persistConfig?.((cfg: any) => {
-    const qqbot = (cfg.channels ?? {})?.qqbot ?? {};
-    const groups = accountId !== 'default' && qqbot.accounts?.[accountId]
-      ? (qqbot.accounts[accountId].groups = { ...qqbot.accounts[accountId].groups })
-      : (qqbot.groups = { ...qqbot.groups });
+    // 在写入 draft 上校验，避免拿到旧快照时绕过 configWrites
+    if (!isConfigWritesEnabled(cfg, accountId)) {
+      throw new Error('config writes disabled (configWrites = false)');
+    }
+    cfg.channels ??= {};
+    cfg.channels.qqbot ??= {};
+    const qqbot = cfg.channels.qqbot;
+    let groups: Record<string, Record<string, unknown>>;
+    if (accountId !== 'default') {
+      qqbot.accounts ??= {};
+      const accountKey = findAccountConfigKey(qqbot.accounts, accountId) ?? accountId;
+      qqbot.accounts[accountKey] ??= {};
+      const accountConfig = qqbot.accounts[accountKey];
+      accountConfig.groups = { ...accountConfig.groups };
+      groups = accountConfig.groups;
+    } else {
+      qqbot.groups = { ...qqbot.groups };
+      groups = qqbot.groups;
+    }
     groups[groupOpenid] = { ...groups[groupOpenid], requireMention };
   }) ?? Promise.resolve();
 }

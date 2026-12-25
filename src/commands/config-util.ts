@@ -3,6 +3,7 @@ import type { SlashCommandHandlerContext } from '@tencent-connect/qqbot-nodejs';
 import type { PluginRuntime } from 'openclaw/plugin-sdk';
 import { getAdapters } from '../adapter/resolve.js';
 import { isPolicyAdmin } from '../auth/admin-allowlist.js';
+import { findAccountConfigEntry, findAccountConfigKey, isConfigWritesEnabled } from '../config.js';
 
 /**
  * 命令授权检查（用于 SlashCommand.authorized 回调）。
@@ -28,11 +29,25 @@ interface PersistResult {
   persist: (updater: (cfg: any) => void) => Promise<void>;
 }
 
+const CONFIG_WRITES_DISABLED_REPLY = '⚠️ 当前账户已禁用在线修改配置（configWrites = false）。';
+
+/** 写入回调内发现 configWrites 被关闭时抛出，用于中止写入并返回固定提示 */
+class ConfigWritesDisabledError extends Error {}
+
+/** 将写入异常转成用户可读提示 */
+function formatPersistError(e: unknown): string {
+  if (e instanceof ConfigWritesDisabledError) return CONFIG_WRITES_DISABLED_REPLY;
+  return `⚠️ 配置修改失败：${e instanceof Error ? e.message : String(e)}`;
+}
+
 /**
- * 底层：获取 persistConfig，统一处理 runtime/adapters 判空。
+ * 底层：获取 persistConfig，统一处理 runtime/adapters 判空与写入开关。
  * @returns [error, result] — error 非空时不可用；result.persist 直接调 persistConfig。
  */
-async function resolvePersistFn(getRuntime: () => PluginRuntime): Promise<[string | null, PersistResult | null]> {
+async function resolvePersistFn(
+  getRuntime: () => PluginRuntime,
+  accountId = 'default',
+): Promise<[string | null, PersistResult | null]> {
   const runtime = getRuntime();
   if (!runtime) return ['⚠️ runtime 不可用，无法修改配置。', null];
 
@@ -41,9 +56,20 @@ async function resolvePersistFn(getRuntime: () => PluginRuntime): Promise<[strin
     return ['⚠️ 当前框架版本不支持在线修改配置，请手动编辑配置文件。', null];
   }
 
+  const cfg = adapters.getConfig?.();
+  if (cfg && !isConfigWritesEnabled(cfg, accountId)) {
+    return [CONFIG_WRITES_DISABLED_REPLY, null];
+  }
+
   return [
     null,
-    { persist: (updater: (cfg: any) => void) => adapters.persistConfig!(updater) },
+    {
+      // 在宿主写入锁内的 draft 上再校验一次，避免使用过期快照或拿不到当前配置时放行
+      persist: (updater: (cfg: any) => void) => adapters.persistConfig!((cfg: any) => {
+        if (!isConfigWritesEnabled(cfg, accountId)) throw new ConfigWritesDisabledError();
+        updater(cfg);
+      }),
+    },
   ];
 }
 
@@ -55,7 +81,7 @@ export async function updateAccountConfig(
   getRuntime: () => PluginRuntime,
   updater: (accountConfig: Record<string, unknown>) => void,
 ): Promise<string | null> {
-  const [err, result] = await resolvePersistFn(getRuntime);
+  const [err, result] = await resolvePersistFn(getRuntime, account.accountId);
   if (err || !result) return err;
 
   try {
@@ -65,18 +91,54 @@ export async function updateAccountConfig(
 
       const qqbot = cfg.channels.qqbot;
       const accountId = account.accountId;
-      const isNamedAccount = accountId !== 'default' && qqbot.accounts?.[accountId];
-
-      if (isNamedAccount) {
-        qqbot.accounts[accountId] ??= {};
-        updater(qqbot.accounts[accountId]);
+      // 账户条目按忽略大小写查找，避免已有 accounts.Xxx 时又写出一个重复条目
+      if (accountId !== 'default') {
+        qqbot.accounts ??= {};
+        const accountKey = findAccountConfigKey(qqbot.accounts, accountId) ?? accountId;
+        qqbot.accounts[accountKey] ??= {};
+        updater(qqbot.accounts[accountKey]);
       } else {
         updater(qqbot);
       }
     });
     return null;
   } catch (e) {
-    return `⚠️ 配置修改失败：${e instanceof Error ? e.message : String(e)}`;
+    return formatPersistError(e);
+  }
+}
+
+/**
+ * 读取宿主最新配置中的当前账户配置；宿主配置快照只读，不能直接改写 account.config。
+ * 拿不到宿主配置时回退到已解析账户的配置。
+ */
+export function readLiveAccountConfig(
+  account: ResolvedQQBotAccount,
+  getRuntime: () => PluginRuntime,
+): Record<string, unknown> {
+  const runtime = getRuntime();
+  const cfg = runtime ? getAdapters(runtime).getConfig?.() : undefined;
+  const channels = (cfg as Record<string, unknown> | undefined)?.channels;
+  const qqbot = (channels as Record<string, unknown> | undefined)?.qqbot;
+  if (!qqbot || typeof qqbot !== 'object') {
+    return account.config as Record<string, unknown>;
+  }
+  if (account.accountId !== 'default') {
+    const named = findAccountConfigEntry((qqbot as Record<string, unknown>).accounts, account.accountId);
+    // 命名账户未出现在最新配置中时回退到自身解析结果，不把顶层配置当成账户配置
+    return named ?? (account.config as Record<string, unknown>);
+  }
+  return qqbot as Record<string, unknown>;
+}
+
+/** 同步内存中的账户配置；替换对象引用而非改写只读快照，失败时忽略 */
+export function syncAccountConfig(account: ResolvedQQBotAccount, patch: Record<string, unknown>): void {
+  try {
+    account.config = {
+      ...(account.config as Record<string, unknown>),
+      ...patch,
+    } as ResolvedQQBotAccount['config'];
+  } catch {
+    // 账户对象本身不可写时跳过，后续状态以宿主最新配置为准
   }
 }
 
@@ -87,14 +149,15 @@ export async function updateAccountConfig(
 export async function updateGlobalConfig(
   getRuntime: () => PluginRuntime,
   updater: (cfg: any) => void,
+  account?: ResolvedQQBotAccount,
 ): Promise<string | null> {
-  const [err, result] = await resolvePersistFn(getRuntime);
+  const [err, result] = await resolvePersistFn(getRuntime, account?.accountId);
   if (err || !result) return err;
 
   try {
     await result.persist(updater);
     return null;
   } catch (e) {
-    return `⚠️ 配置修改失败：${e instanceof Error ? e.message : String(e)}`;
+    return formatPersistError(e);
   }
 }

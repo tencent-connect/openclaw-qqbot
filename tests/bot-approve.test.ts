@@ -13,11 +13,13 @@ type ConfigRecord = Record<string, unknown>;
 
 function createRuntime(version: string, initial: ConfigRecord) {
   let cfg = structuredClone(initial);
+  let lastParams: Record<string, unknown> | undefined;
   const runtime = {
     version,
     config: {
       current: () => structuredClone(cfg),
       mutateConfigFile: async (params: { mutate: (next: ConfigRecord) => void }) => {
+        lastParams = params as unknown as Record<string, unknown>;
         const next = structuredClone(cfg);
         params.mutate(next);
         // 模拟新宿主校验：mode 与 security/ask 不能出现在同一个 exec 对象
@@ -31,11 +33,15 @@ function createRuntime(version: string, initial: ConfigRecord) {
     },
   };
   _resetAdaptersCache();
-  return { runtime: runtime as unknown as PluginRuntime, getConfig: () => cfg };
+  return {
+    runtime: runtime as unknown as PluginRuntime,
+    getConfig: () => cfg,
+    getLastParams: () => lastParams,
+  };
 }
 
 async function runCommand(runtime: PluginRuntime, args: string[]): Promise<string> {
-  const command = botApprove(() => runtime);
+  const command = botApprove({ accountId: 'default', config: {} } as never, () => runtime);
   return String(await command.handler({ command: { args } } as never));
 }
 
@@ -45,7 +51,7 @@ function getExec(cfg: ConfigRecord): Record<string, unknown> | undefined {
 }
 
 test('新宿主 on：写 mode=ask，清掉可能冲突的旧字段并保留其他 exec 配置', async () => {
-  const { runtime, getConfig } = createRuntime('2026.12.10', {
+  const { runtime, getConfig, getLastParams } = createRuntime('2026.12.10', {
     tools: { exec: { mode: 'auto', host: 'gateway', safeBins: ['rg'] } },
   });
   const reply = await runCommand(runtime, ['on']);
@@ -54,6 +60,9 @@ test('新宿主 on：写 mode=ask，清掉可能冲突的旧字段并保留其�
   assert.doesNotMatch(reply, /等价于/);
   assert.doesNotMatch(reply, /security =/);
   assert.deepEqual(getExec(getConfig()), { mode: 'ask', host: 'gateway', safeBins: ['rg'] });
+  // 写入参数对齐宿主最新规范
+  assert.equal(getLastParams()?.base, 'source');
+  assert.deepEqual(getLastParams()?.afterWrite, { mode: 'auto' });
 });
 
 test('新宿主 off：已有冲突字段时也修正为 mode=full', async () => {
@@ -87,6 +96,17 @@ test('旧宿主 on：只写 security/ask，不写 mode', async () => {
   assert.match(reply, /security = allowlist/);
   assert.deepEqual(getExec(getConfig()), { security: 'allowlist', ask: 'on-miss', host: 'gateway' });
   assert.equal(getExec(getConfig())?.mode, undefined);
+});
+
+test('版本边界：2026.5.29 按旧宿主写 security/ask，2026.5.30 起写 mode', async () => {
+  const legacy = createRuntime('2026.5.29', { tools: { exec: {} } });
+  await runCommand(legacy.runtime, ['on']);
+  assert.deepEqual(getExec(legacy.getConfig()), { security: 'allowlist', ask: 'on-miss' });
+
+  const modeHost = createRuntime('2026.5.30', { tools: { exec: {} } });
+  const reply = await runCommand(modeHost.runtime, ['on']);
+  assert.match(reply, /mode = ask/);
+  assert.deepEqual(getExec(modeHost.getConfig()), { mode: 'ask' });
 });
 
 test('宿主版本未知时按旧宿主处理', async () => {
@@ -140,4 +160,30 @@ test('reset：exec 清空后自动清理空的 tools', async () => {
   await runCommand(runtime, ['reset']);
 
   assert.deepEqual(getConfig(), {});
+});
+
+test('reset：旧宿主同时清掉 security/ask 并保留其他 exec 配置', async () => {
+  const { runtime, getConfig } = createRuntime('2026.4.1', {
+    tools: { exec: { security: 'allowlist', ask: 'always', host: 'gateway' } },
+  });
+  await runCommand(runtime, ['reset']);
+
+  assert.deepEqual(getConfig(), { tools: { exec: { host: 'gateway' } } });
+});
+
+test('configWrites=false：拒绝写入 on/reset，但 status 仍可查看', async () => {
+  const { runtime, getConfig, getLastParams } = createRuntime('2026.12.10', {
+    channels: { qqbot: { configWrites: false } },
+    tools: { exec: { mode: 'ask' } },
+  });
+
+  const statusReply = await runCommand(runtime, ['status']);
+  assert.match(statusReply, /执行模式 \(mode\): \*\*ask\*\*/);
+
+  const onReply = await runCommand(runtime, ['on']);
+  assert.match(onReply, /configWrites = false/);
+  const resetReply = await runCommand(runtime, ['reset']);
+  assert.match(resetReply, /configWrites = false/);
+  assert.equal(getLastParams(), undefined);
+  assert.deepEqual(getExec(getConfig()), { mode: 'ask' });
 });
