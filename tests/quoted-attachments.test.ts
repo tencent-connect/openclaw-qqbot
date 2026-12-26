@@ -24,6 +24,7 @@ import {
   type ProcessedAttachments,
 } from '../src/middleware/attachment.js';
 import type { MessageAttachment } from '../src/types.js';
+import { downloadRemoteMedia } from '../src/adapter/media.js';
 import { assembleBody } from '../src/dispatch/body-assembler.js';
 import { buildCtxPayload } from '../src/dispatch/ctx-builder.js';
 
@@ -126,6 +127,36 @@ function stateOf(ctx: unknown): Record<string, unknown> {
   return (ctx as { state: Record<string, unknown> }).state;
 }
 
+it('attachmentProcessor 只在 QQ 或保存结果明确给出 MP4 时保留视频类型', async () => {
+  const binary = 'application/octet-stream';
+  const mp4 = 'video/mp4';
+  const ctx = makeCtx({ attachments: [
+    { content_type: mp4, url: `${BASE}/declared` },
+    { content_type: binary, url: `${BASE}/detected` },
+    { content_type: '', url: `${BASE}/missing` },
+    { content_type: binary, url: `${BASE}/unknown.mp4`, filename: 'unknown.mp4' },
+    { content_type: 'application/pdf', url: `${BASE}/conflict` },
+  ] });
+  vi.mocked(downloadRemoteMedia)
+    .mockResolvedValueOnce({ path: local('declared') })
+    .mockResolvedValueOnce({ path: local('detected'), contentType: mp4 })
+    .mockResolvedValueOnce({ path: local('missing'), contentType: mp4 })
+    .mockResolvedValueOnce({ path: local('unknown.mp4') })
+    .mockResolvedValueOnce({ path: local('conflict'), contentType: mp4 });
+
+  await attachmentProcessor({ getRuntime: () => ({}) })(ctx, async () => undefined);
+
+  const current = stateOf(ctx).processedAttachments as ProcessedAttachments;
+  assert.deepEqual(current.localMediaPaths, ['declared', 'detected', 'missing', 'unknown.mp4', 'conflict'].map(local));
+  assert.deepEqual(current.localMediaTypes, [mp4, mp4, mp4, binary, binary]);
+  const payload = buildCtxPayload({
+    ctx, msg: {}, envelope: { chatScope: 'group' }, route: {}, assembled: { rawBody: '' },
+    adapters: { buildInboundContext: (p: unknown) => p },
+  } as never);
+  assert.deepEqual(payload.extra.MediaTypes, current.localMediaTypes);
+  assert.equal(payload.extra.MediaType, mp4);
+});
+
 it('attachmentProcessor 被引用附件与当前消息附件分别存放', async () => {
   const ctx = makeCtx({
     attachments: [image(`${BASE}/current.png`, 'current.png')],
@@ -161,6 +192,7 @@ it('attachmentProcessor 被引用的文件下载后写入 otherInfo', async () =
   const quoted = stateOf(ctx).quotedAttachments as ProcessedAttachments;
   assert.equal(quoted.otherInfo, `[Attachment: ${local('v.mp4')}]`);
   assert.deepEqual(quoted.localMediaPaths, [local('v.mp4')]);
+  assert.deepEqual(quoted.localMediaTypes, ['video/mp4']);
 });
 
 it('attachmentProcessor 被引用附件没有 URL 时两个字段都不写', async () => {
@@ -250,4 +282,30 @@ it('buildCtxPayload 传给宿主的媒体按被引用附件在前、当前消息
   assert.deepEqual(captured?.extra.MediaPaths, [local('quoted.png'), local('voice.wav')]);
   assert.deepEqual(captured?.extra.MediaTypes, ['image/png', 'audio/wav']);
   assert.deepEqual(captured?.extra.MediaUrls, ['https://example.com/quoted-fallback.png', 'https://example.com/current-fallback.png']);
+});
+
+it('buildCtxPayload MP4 在前、WAV 在后时语音仍标 audio/wav', () => {
+  const ctx = {
+    state: {
+      policy: {},
+      processedAttachments: processed(
+        [local('clip.mp4'), local('voice.wav')],
+        ['video/mp4', 'audio/wav'],
+      ),
+    },
+  };
+  const payload = buildCtxPayload({
+    ctx,
+    msg: {},
+    envelope: { chatScope: 'group', groupId: 'group-openid-1', senderId: 'sender-1', messageId: 'msg-1' },
+    route: {},
+    assembled: { rawBody: '' },
+    adapters: { buildInboundContext: (p: unknown) => p },
+  } as never);
+
+  assert.deepEqual(payload.media, [
+    { contentType: 'audio/wav', localPath: local('voice.wav'), url: undefined },
+  ]);
+  assert.deepEqual(payload.extra.MediaPaths, [local('clip.mp4'), local('voice.wav')]);
+  assert.deepEqual(payload.extra.MediaTypes, ['video/mp4', 'audio/wav']);
 });
