@@ -63,6 +63,7 @@ function parseInboundTime(timestamp: number | string | undefined): number | unde
 export function isMsgIdRejected(result: SendResult): boolean {
   if (result.httpStatus !== 400) return false;
   const detail = `${result.error ?? ''} ${result.bizMessage ?? ''}`;
+  if (/(?:^|[^a-z0-9_])msg_id\s*无效或越权/i.test(detail)) return true;
   return /msg[_ -]?id/i.test(detail) && /invalid|unauthori[sz]ed|expired|not found|不存在|不合法|过期/i.test(detail);
 }
 
