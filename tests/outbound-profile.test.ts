@@ -17,13 +17,15 @@ const outside = path.join(profile, 'private.pdf');
 const link = path.join(outbound, 'link.pdf');
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
+  const prefix = path.resolve('/synthetic') + path.sep;
   return {
     ...fs,
-    existsSync: (p: string) => p.startsWith(synthetic + path.sep) || fs.existsSync(p),
+    existsSync: (p: string) => p.startsWith(prefix) || fs.existsSync(p),
     realpathSync: (p: string) => {
+      if (!p.startsWith(prefix)) return fs.realpathSync(p);
       if (p === link) return outside;
       if (p === path.join(redirected, 'media', 'outbound')) return profile;
-      return p.startsWith(synthetic + path.sep) ? p : fs.realpathSync(p);
+      return p;
     },
   };
 });
