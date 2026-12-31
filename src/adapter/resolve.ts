@@ -28,6 +28,8 @@ export interface RuntimeAdapters {
   resolveAgentRoute: ((params: any) => any) | null;
   /** 构建入站上下文（自动适配 inbound.buildContext / reply.finalizeInboundContext） */
   buildInboundContext: ((params: any) => any) | null;
+  /** 当前宿主实例的状态目录，不依赖工作区路径 */
+  resolveStateDir: (() => string) | null;
   /** Session store path 解析 */
   resolveStorePath: ((storeConfig: any, opts: any) => string) | null;
   /** Session 记录 */
@@ -175,6 +177,8 @@ export function resolveRuntimeAdapters(
         }
       : null;
 
+  const resolveStateDir = probeFunction(rt, [['state', 'resolveStateDir']]);
+
   const resolveStorePath = probeFunction(rt, [
     ['channel', 'session', 'resolveStorePath'],
   ]);
@@ -242,6 +246,7 @@ export function resolveRuntimeAdapters(
     dispatchReplyFromConfig && 'dispatchReplyFromConfig(hostQueue)',
     resolveAgentRoute && 'resolveAgentRoute',
     buildInboundContext && 'buildInboundContext',
+    resolveStateDir && 'resolveStateDir',
     resolveStorePath && 'resolveStorePath',
     recordInboundSession && 'recordInboundSession',
     formatEnvelope && 'formatEnvelope',
@@ -261,6 +266,7 @@ export function resolveRuntimeAdapters(
     dispatchReplyFromConfig,
     resolveAgentRoute,
     buildInboundContext,
+    resolveStateDir,
     resolveStorePath,
     recordInboundSession,
     formatEnvelope,
