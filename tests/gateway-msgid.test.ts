@@ -6,6 +6,7 @@
  * 运行方式: npm test
  */
 import assert from 'node:assert/strict';
+import { ApiError } from '@tencent-connect/qqbot-nodejs';
 import { afterEach, it as test, vi } from 'vitest';
 import type { ResolvedQQBotAccount } from '../src/types.js';
 import { registerGateway, sendText, unregisterGateway } from '../src/outbound/outbound-service.js';
@@ -116,6 +117,33 @@ await test('the retry after a rejected id never borrows another one', async () =
   inboundNow();
   await sendText({ to: 'c2c:u1', text: 'hi', account: ACCOUNT, replyToId: 'm-old' });
   assert.deepEqual(calls.map((c) => c.msgId), ['m-old', undefined]);
+});
+
+await test('QQ Chinese msg_id rejection retries the completion once without the rejected id', async () => {
+  const error = new ApiError('API Error', 400, '/v2/users/u1/messages', undefined, '请求参数msg_id无效或越权');
+  const calls = installGateway([error, { id: 'sent' }, { id: 'next' }]);
+  inboundNow();
+  const result = await sendText({ to: 'c2c:u1', text: 'done', account: ACCOUNT, replyToId: 'm1' });
+  assert.deepEqual(result, { messageId: 'sent' });
+  await sendText({ to: 'c2c:u1', text: 'later', account: ACCOUNT });
+  assert.deepEqual(calls, [
+    { text: 'done', msgId: 'm1' },
+    { text: 'done', msgId: undefined },
+    { text: 'later', msgId: undefined },
+  ]);
+});
+
+await test('an unrelated rejection or uncertain response must not repeat the send', async () => {
+  for (const [status, detail] of [
+    [400, '请求参数msg_id格式错误，openid无效或越权'],
+    [400, '请求参数event_msg_id无效或越权'],
+    [500, '请求参数msg_id无效或越权'],
+  ] as const) {
+    const calls = installGateway([new ApiError(detail, status, '/v2/users/u1/messages')]);
+    const result = await sendText({ to: 'c2c:u1', text: 'done', account: ACCOUNT, replyToId: 'm1' });
+    assert.equal(result.error, detail);
+    assert.equal(calls.length, 1);
+  }
 });
 
 await test('inbound messages of another account are not used', async () => {

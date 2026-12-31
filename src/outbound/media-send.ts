@@ -106,6 +106,17 @@ function buildDynamicAllowedRoots(workspaceDir?: string): string[] {
     } catch { /* skip */ }
   };
 
+  // 宿主可能将附件暂存到工作区之外的独立 profile。只加入实际出站目录，
+  // 不跟随 media 或 outbound 指向其他目录的符号链接。
+  try {
+    const rt = tryGetQQBotRuntime();
+    const state = rt && getAdapters(rt).resolveStateDir?.();
+    if (state && path.isAbsolute(state)) {
+      const outbound = path.join(fs.realpathSync(state), 'media', 'outbound');
+      if (fs.realpathSync(outbound) === outbound) addRoot(outbound);
+    }
+  } catch { /* 旧宿主或目录尚未创建：保留原有范围 */ }
+
   // 已知配置目录名（包括默认和开发模式）
   const knownBases = [path.join(home, '.openclaw'), path.join(home, '.openclaw-dev')];
 
