@@ -288,6 +288,9 @@ declare module "openclaw/plugin-sdk" {
       to?: string;
       threadId?: string;
     } | null;
+    resolveOutboundSessionRoute?: (
+      params: import("openclaw/plugin-sdk/core").ChannelOutboundSessionRouteParams,
+    ) => ReturnType<typeof import("openclaw/plugin-sdk/core").buildChannelOutboundSessionRoute> | null;
     targetResolver?: TargetResolver;
     [key: string]: unknown;
   }
@@ -813,6 +816,27 @@ declare module "openclaw/plugin-sdk/approval-runtime" {
 }
 
 declare module "openclaw/plugin-sdk/core" {
+  export interface ChannelOutboundSessionRouteParams {
+    cfg: OpenClawConfig;
+    agentId: string;
+    accountId?: string | null;
+    target: string;
+  }
+  type RouteFields = Omit<ChannelOutboundSessionRouteParams, "target"> & {
+    channel: string;
+    peer: { kind: "direct" | "group"; id: string };
+    chatType: "direct" | "group";
+    recipientSessionExact?: boolean;
+    from: string;
+    to: string;
+  };
+  export function buildChannelOutboundSessionRoute(
+    params: RouteFields,
+  ): Omit<RouteFields, "cfg" | "agentId" | "channel" | "accountId"> & {
+    sessionKey: string;
+    baseSessionKey: string;
+  };
+
   export type OpenClawConfig = import("openclaw/plugin-sdk").OpenClawConfig;
   export type ChannelPlugin<TAccount = unknown> =
     import("openclaw/plugin-sdk").ChannelPlugin<TAccount>;

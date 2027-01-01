@@ -6,6 +6,7 @@
  *
  * 也导出共享的正则常量供 channel.ts messaging 段复用。
  */
+import { buildChannelOutboundSessionRoute, type ChannelOutboundSessionRouteParams } from 'openclaw/plugin-sdk/core';
 import type { ReplyTarget } from '@tencent-connect/qqbot-nodejs';
 
 // ── 共享正则常量 ──
@@ -110,3 +111,25 @@ export function resolveDirectDeliveryTarget(params: { conversationId: string }):
   const to = normalizeTarget(id);
   return to ? { to } : null;
 }
+
+/** 与入站路由使用相同的裸 peer ID。c2c: 和 group: 只属于 QQ 投递地址。 */
+export const resolveQQBotOutboundSessionRoute = typeof buildChannelOutboundSessionRoute === 'function'
+  ? (params: ChannelOutboundSessionRouteParams) => {
+      const to = normalizeTarget(params.target);
+      if (!to || to.startsWith('qqbot:channel:')) return null;
+      const { scope, targetId } = parseTarget(to);
+      if (!targetId || /[:\s]/.test(targetId)) return null;
+      const kind = scope === 'group' ? 'group' : 'direct';
+      return buildChannelOutboundSessionRoute({
+        cfg: params.cfg,
+        agentId: params.agentId,
+        accountId: params.accountId,
+        channel: 'qqbot',
+        peer: { kind, id: targetId },
+        chatType: kind,
+        recipientSessionExact: true,
+        from: to,
+        to,
+      });
+    }
+  : undefined;

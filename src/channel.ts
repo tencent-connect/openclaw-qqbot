@@ -36,6 +36,7 @@ import {
   isQQBotTarget,
   inferTargetChatType,
   resolveDirectDeliveryTarget,
+  resolveQQBotOutboundSessionRoute,
 } from './outbound/target.js';
 import { sanitizeQQBotText } from './outbound/sanitize.js';
 import { runAccountGateway, logoutAndClearCredentials, stopAccountGracefully } from './gateway/lifecycle.js';
@@ -234,6 +235,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     inferTargetChatType,
     // 宿主按私聊会话发起投递时，靠它得到 QQ Bot 的发送目标；不实现时宿主会写成 user:c2c:<openid>
     resolveDeliveryTarget: resolveDirectDeliveryTarget,
+    resolveOutboundSessionRoute: resolveQQBotOutboundSessionRoute,
     targetResolver: {
       looksLikeId: isQQBotTarget,
       hint: 'QQ Bot 目标格式: qqbot:c2c:openid (私聊) 或 qqbot:group:groupid (群聊)',
