@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { buildChannelOutboundSessionRoute, type OpenClawConfig } from 'openclaw/plugin-sdk/core';
 import { it } from 'vitest';
 import { resolveAgentRoute } from 'openclaw/plugin-sdk/routing';
-import { qqbotPlugin } from '../src/channel.js';
+import { resolveQQBotOutboundSessionRoute as resolve } from '../src/outbound/target.js';
 
 const id = 'ABCDEF0123456789abcdef0123456789';
 const base = { channel: 'qqbot', agentId: 'main', accountId: 'work' };
 const cfg = { session: { dmScope: 'per-account-channel-peer' as const } };
 
 async function route(target: string, accountId = base.accountId, config: OpenClawConfig = cfg) {
-  const resolve = qqbotPlugin.messaging?.resolveOutboundSessionRoute;
   assert.ok(resolve);
   return resolve({ ...base, cfg: config, target, accountId });
 }
