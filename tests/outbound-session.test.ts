@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { OpenClawConfig } from 'openclaw/plugin-sdk/core';
+import { buildChannelOutboundSessionRoute, type OpenClawConfig } from 'openclaw/plugin-sdk/core';
 import { it } from 'vitest';
 import { resolveAgentRoute } from 'openclaw/plugin-sdk/routing';
 import { qqbotPlugin } from '../src/channel.js';
@@ -17,6 +17,11 @@ async function route(target: string, accountId = base.accountId, config: OpenCla
 it('uses the inbound peer for direct sends and keeps the QQ address for delivery', async () => {
   const peer = { kind: 'direct' as const, id };
   const inbound = resolveAgentRoute({ ...base, cfg, peer });
+  // Older hosts build the same key but do not expose the exact-recipient flag.
+  const address = `qqbot:c2c:${id}`;
+  const expected = buildChannelOutboundSessionRoute({
+    ...base, cfg, peer, chatType: 'direct', recipientSessionExact: true, from: address, to: address,
+  });
   for (const target of [id, `c2c:${id}`, `qqbot:c2c:${id}`, `user:c2c:${id}`]) {
     const result = await route(target);
     assert.equal(result?.sessionKey, inbound.sessionKey);
@@ -24,7 +29,7 @@ it('uses the inbound peer for direct sends and keeps the QQ address for delivery
     assert.equal(result?.chatType, 'direct');
     assert.equal(result?.to, `qqbot:c2c:${id}`);
     assert.equal(result?.from, result?.to);
-    assert.equal(result?.recipientSessionExact, true);
+    assert.equal(result?.recipientSessionExact, expected.recipientSessionExact);
   }
   assert.notEqual((await route(id, 'other'))?.sessionKey, inbound.sessionKey);
   assert.equal((await route(id, 'work', {}))?.sessionKey, resolveAgentRoute({ ...base, cfg: {}, peer }).sessionKey);

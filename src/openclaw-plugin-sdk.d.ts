@@ -826,7 +826,7 @@ declare module "openclaw/plugin-sdk/core" {
     channel: string;
     peer: { kind: "direct" | "group"; id: string };
     chatType: "direct" | "group";
-    recipientSessionExact: boolean;
+    recipientSessionExact?: boolean;
     from: string;
     to: string;
   };
