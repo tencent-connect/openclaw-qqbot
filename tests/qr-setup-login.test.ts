@@ -380,5 +380,17 @@ describe('persistQrLoginCredentials', () => {
     expect(failRes.connected).toBe(false);
     expect(failRes.message).toContain('保存凭据失败');
     expect(failRes.message).toContain('disk full');
+
+    // 写入恢复后直接重试 completeQrLoginWait，应复用未消费的会话完成落盘，无需重新扫码
+    const recoveredRuntime = createRuntime({ channels: {} });
+    const retryRes = await completeQrLoginWait({ accountId: 'default', timeoutMs: 1000 }, recoveredRuntime.runtime);
+    expect(retryRes.connected).toBe(true);
+    expect((recoveredRuntime.getConfig().channels as Record<string, any>).qqbot.appId).toBe('1906883236');
+    expect((recoveredRuntime.getConfig().channels as Record<string, any>).qqbot.clientSecret).toBe('sec-fail');
+
+    // 持久化成功后会话已被消费
+    const afterConsume = await completeQrLoginWait({ accountId: 'default', timeoutMs: 1000 }, recoveredRuntime.runtime);
+    expect(afterConsume.connected).toBe(false);
+    expect(afterConsume.message).toContain('没有正在进行的登录会话');
   });
 });

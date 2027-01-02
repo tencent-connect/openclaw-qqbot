@@ -134,9 +134,19 @@ export function startQrLogin(
 
 // ── 等待扫码结果 ──
 
-export async function waitQrLogin(accountId?: string, timeoutMs?: number): Promise<QrLoginWaitResult> {
+interface QrLoginWaitInternalResult extends QrLoginWaitResult {
+  /** 仅在 consumeOnSuccess=false 时提供，用于在凭据持久化成功后再确认消费会话 */
+  consume?: () => void;
+}
+
+async function waitQrLoginInternal(
+  accountId?: string,
+  timeoutMs?: number,
+  options?: { consumeOnSuccess?: boolean },
+): Promise<QrLoginWaitInternalResult> {
   const key = accountId ?? 'default';
   const session = pendingSessions.get(key);
+  const consumeOnSuccess = options?.consumeOnSuccess ?? true;
 
   if (!session) {
     return { connected: false, message: '没有正在进行的登录会话，请先运行 login 命令。' };
@@ -160,16 +170,21 @@ export async function waitQrLogin(accountId?: string, timeoutMs?: number): Promi
       return { connected: false, message: '等待扫码超时，请重试。' };
     }
 
-    cleanupSession(key, session);
-
     if (outcome.length === 0) {
+      cleanupSession(key, session);
       return { connected: false, message: '未获取到 QQ Bot 凭据。' };
+    }
+
+    const consume = () => cleanupSession(key, session);
+    if (consumeOnSuccess) {
+      consume();
     }
 
     return {
       connected: true,
       message: `绑定成功！AppID: ${outcome.map((c) => c.appId).join(', ')}`,
       credentials: outcome,
+      ...(consumeOnSuccess ? {} : { consume }),
     };
   } catch (err) {
     cleanupSession(key, session);
@@ -180,6 +195,13 @@ export async function waitQrLogin(accountId?: string, timeoutMs?: number): Promi
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+export async function waitQrLogin(accountId?: string, timeoutMs?: number): Promise<QrLoginWaitResult> {
+  const { consume: _consume, ...result } = await waitQrLoginInternal(accountId, timeoutMs, {
+    consumeOnSuccess: true,
+  });
+  return result;
 }
 
 // ── 主动取消 ──
@@ -235,14 +257,16 @@ export async function persistQrLoginCredentials(
 }
 
 /**
- * gateway.loginWithQrWait 的完整编排：等待扫码 → 落盘凭据 → 返回结果。
- * 若落盘失败则如实返回 connected=false，避免宿主在无凭据状态下启动通道。
+ * gateway.loginWithQrWait 的完整编排：等待扫码 → 落盘凭据 → 确认消费会话 → 返回结果。
+ * 若落盘因临时故障失败，保留会话（仍受 sessionTtlMs 约束），允许重试而无需重新扫码。
  */
 export async function completeQrLoginWait(
   params: { accountId?: string; timeoutMs?: number },
   runtimeOverride?: PluginRuntime | null,
 ): Promise<{ connected: boolean; message: string }> {
-  const result = await waitQrLogin(params.accountId, params.timeoutMs);
+  const result = await waitQrLoginInternal(params.accountId, params.timeoutMs, {
+    consumeOnSuccess: false,
+  });
   if (result.connected && result.credentials?.length) {
     try {
       await persistQrLoginCredentials(result.credentials, params.accountId, runtimeOverride);
@@ -252,6 +276,7 @@ export async function completeQrLoginWait(
         message: `扫码成功但保存凭据失败: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
+    result.consume?.();
   }
   return { connected: result.connected, message: result.message };
 }
