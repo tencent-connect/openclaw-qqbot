@@ -30,7 +30,7 @@ import { sendMedia } from './outbound/media-send.js';
 import { isImageOrVideoFile } from './outbound/local-file-router.js';
 import { createPluginLogger, type PluginLogger } from './utils/plugin-logger.js';
 import { qqbotSetupWizard } from './setup/surface.js';
-import { qqbotLogin, startQrLogin, waitQrLogin } from './setup/login.js';
+import { qqbotLogin, startQrLogin, completeQrLoginWait } from './setup/login.js';
 import {
   normalizeTarget,
   isQQBotTarget,
@@ -387,11 +387,10 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
       });
     },
     logoutAccount: (params) => logoutAndClearCredentials(params),
-    loginWithQrStart: async ({ accountId }: { accountId?: string }) => startQrLogin(accountId),
-    loginWithQrWait: async ({ accountId }: { accountId?: string }) => {
-      const result = await waitQrLogin(accountId);
-      return { connected: result.connected, message: result.message };
-    },
+    loginWithQrStart: async ({ accountId }: { accountId?: string }) =>
+      startQrLogin(accountId, { displayQrCodeToConsole: false }),
+    loginWithQrWait: async ({ accountId, timeoutMs }: { accountId?: string; timeoutMs?: number }) =>
+      completeQrLoginWait({ accountId, timeoutMs }),
   },
 
   // ── 登录认证 ──
